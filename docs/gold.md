@@ -16,3 +16,10 @@
 当前 gold.py 只接收已验证、规范化输入；不读取 SGE 或代理。中国来源必须为真实投资金报价，不得换成首饰金、国际金价人民币换算、模型价。具体产品不同须注明，不得称套利利润。
 
 后续：核实 BNM v2 API/ECB 数据字段、robots 与最新报价；找到中国本地投资金合法免费来源或许可，注明产品、纯度、报价口径、日期与来源。完成只读 live-check 方案及固定白名单、超时和容量检查；再接入日报共用冻结快照及周报历史，增加故障隔离/归档/真实验证。配置 enabled=false 是占位安全开关，**单独改 true 不会启动采集**，不应视为已完成金价模块。不得自行更改 main/Secrets/调度或新增费用。
+
+
+## 2026-11-29 追加核查（Owner 要求 ChatGPT 独立继续）
+- BNM 官方 [金币仪表盘](https://data.bnm.gov.my/dashboards/kijang-emas) 明确显示 11/27 1oz 卖 RM15,605、买 RM14,983。官方开放 [金币 CSV](https://data.bnm.gov.my/dataset/kijang_emas_daily.csv) 和 [17:00 汇率 CSV](https://data.bnm.gov.my/dataset/exchangerates_daily_1700.csv) 数据目录已确认 11/27 更新、下一次 11/30，CSV 在本浏览器工具不支持内容类型，不能声称字段实测。官方 [FAQ](https://apikijangportal.bnm.gov.my/faq) 确认 OpenAPI 免费，v1 请求需指定 Accept；v2 及 robots 未能读取。优先验证官方 API，而非第三方 MCP。
+- 中国新增候选：[小小API](https://xxapi.cn/doc/goldprice) 提供无需密钥的银行金条接口，样例有银行名及价格，但该数组无报价日期、纯度、上游来源证明；实际 API 与 robots 本次无法读取，不启用。[建行公开行情](https://ccb.cn/chn/home/gjs_sp/scxq/index.shtml) 有标准建行金，但网站声明限制内容复用且 robots 无法确认；不启用。[工行如意金](https://www.icbc.com.cn/column/1438058326469788011.html) 有每日挂牌价产品介绍，未找到可核实的免费价格数据接口。[上海有色网](https://m.smm.cn/) 明示未获书面授权不得自动采集/使用，排除。[生意社](https://www.100ppi.com/news/detail-20261110-6468194.html) 基准价为模型指导价，不等同真实交易所收盘；[XAU Daily](https://xaudaily.com/en/data/) 虽提供 CC BY 4.0 JSON，但 au 是上期所连续期货，不是上金所现货，排除。免费转载 SGE 仍需核对上游许可，不能当成绕开限制的办法。
+- 目前没有通过的中国来源；保留金价关闭，不能计算两国差价。未修改生产、未采集或保存限制来源数据。
+- 周报预览：已更新 tools/sample_weekly.py 使无凭证 CI 渲染两份合成周报；正式 Telegram 只允许 main 工作流使用现有 radar-live environment。当前 Draft 不能真实发送，需 Owner 自行合并后从 Radar report 执行 weekly-preview，保持正式周报台账不变。当前连接仅支持读取/重跑既有 Actions，无 workflow_dispatch 操作，不会重跑正式报告代替预览。

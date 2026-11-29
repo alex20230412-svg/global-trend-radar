@@ -19,6 +19,7 @@ from .sources import load_sources
 from .storage import CODE_REPO, PrivateGitStore, PublicationError, StorageError, github_object, json_bytes, read_json
 from .weekly import WEEKLY_CRON, WEEKLY_REPORT_ID, prepare_weekly, weekly_archive_key, weekly_key
 from .youtube import fetch_youtube, load_youtube_config, render_youtube
+from .weekly_v2 import prepare_weekly_pair, weekly_china_id
 
 
 REPORT_ID = re.compile(r"(?:(?:daily|smoke|preview-\d{4})-\d{4}-\d{2}-\d{2}|alert-\d{8}T\d{2})\Z")
@@ -163,7 +164,7 @@ def _collection(store, sources, approved, env, execution, created, now):
 def _frozen_payload(store, report_id, approved):
     if report_id.startswith("alert-"):
         path = f"reports/alerts/{report_id}.json"
-    elif WEEKLY_REPORT_ID.fullmatch(report_id):
+    elif WEEKLY_REPORT_ID.fullmatch(report_id) or weekly_china_id(report_id):
         path = weekly_archive_key(report_id)
     else:
         year, month, day = report_id.rsplit("-", 3)[-3:]
@@ -284,7 +285,8 @@ def _report(store, sources, approved, env, execution, created, now, schedule_fro
             if local.time() < time(9):
                 raise StorageError("report_before_target")
         report_id = weekly_key(day) if action == "weekly" else f"weekly-preview-{local:%H%M}-{day.isoformat()}"
-        parts = prepare_weekly(store, day, report_id, writer=_writer(env), token_notice=_token_notice(env, now))
+        parts, _ = prepare_weekly_pair(store, day, report_id, writer=_writer(env),
+                                       token_notice=_token_notice(env, now), cutoff=local)
     elif action == "preview":
         # A fresh, separately numbered brief for the Owner to check the format at any time.
         local = now.astimezone(MYT)
@@ -307,7 +309,7 @@ def _report(store, sources, approved, env, execution, created, now, schedule_fro
                                target_at=target, schedule_from=schedule_from, writer=_writer(env), token_notice=notice)
     else:
         if action not in {"resume", "confirm_received", "confirm_unsent"} or not (
-            REPORT_ID.fullmatch(requested) or WEEKLY_REPORT_ID.fullmatch(requested)
+            REPORT_ID.fullmatch(requested) or WEEKLY_REPORT_ID.fullmatch(requested) or weekly_china_id(requested)
         ):
             raise StorageError("report_operation_invalid")
         report_id = requested
@@ -329,10 +331,19 @@ def _report(store, sources, approved, env, execution, created, now, schedule_fro
             print("report outcome=reconciled")
             return 0
     telegram = _telegram(env, store)
-    status = deliver(store, report_id, parts, telegram)
+    status = (send_parts(report_id, parts, telegram, *delivery_callbacks(store), silent=True)
+              if weekly_china_id(report_id) else deliver(store, report_id, parts, telegram))
     _audit(store, execution, outcome=status, started_at=now.isoformat(), report_id=report_id,
            ended_at=utc_now().isoformat(), parts=len(parts))
     print(f"report delivery={status} parts={len(parts)}")
+    if WEEKLY_REPORT_ID.fullmatch(report_id) and status in DELIVERED:
+        supplement = read_json(store, weekly_archive_key(report_id + "-china"))
+        if supplement:
+            china_status = send_parts(report_id + "-china", supplement["parts"], telegram,
+                                      *delivery_callbacks(store), silent=True)
+            print(f"weekly china delivery={china_status}")
+            if china_status not in DELIVERED:
+                return 1
     if not report_id.startswith(("alert-", "weekly-")):
         _send_china_message(store, report_id, status, telegram)
         _send_youtube_supplement(store, execution, report_id, status, telegram, env.get("YOUTUBE_API_KEY", ""))

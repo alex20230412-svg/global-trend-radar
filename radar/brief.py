@@ -530,6 +530,7 @@ def _render_sections(items, annotations, previous_keys, sections, headings):
                 "key": row["key"], "section": ARCHIVE_SECTIONS.get(section, section),
                 "title": title, "url": row["link"], "metric": row.get("views") if section == "wiki" else row.get("volume"),
                 "source": row.get("source_label"), "artist": row.get("artist"),
+                "label": label, "why": why, "context": row.get("headline") or "",
             })
         tables.append((headings[section], section_header, table))
         shown.extend(rows)

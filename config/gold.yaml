@@ -1,0 +1,7 @@
+# No production wiring or live check until a suitable China source is cleared.
+enabled: false
+china_source: null
+my_source: bnm_kijang_emas
+fx_source: bnm_1700
+fx_fallback: ecb
+max_age_days: 4

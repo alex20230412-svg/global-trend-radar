@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import httpx
 
 from .delivery import _message_text
+from .gold import fetch_my_gold, gold_probe_line
 from .pipeline import (
     GOOD, MYT, SOURCE_ERROR_CODES, collect_slot, instant, partition, prepare_report, utc_now,
 )
@@ -208,7 +209,7 @@ def _check_replay(store, start, first, second, eligible, archive):
         raise ValueError("non_idempotent_local_collection")
 
 
-def run_checks(store, sources, emit, *, probe_gdelt=True, probe=_probe_source, clock=utc_now):
+def run_checks(store, sources, emit, *, probe_gdelt=True, probe=_probe_source, clock=utc_now, gold=None):
     """Probe once, replay failed results offline, and verify the production digest."""
     active = [source for source in sources if source.enabled]
     eligible = [source for source in active if source.retention == "long_term"]
@@ -258,6 +259,9 @@ def run_checks(store, sources, emit, *, probe_gdelt=True, probe=_probe_source, c
     parts = prepare_report(store, sources, approved, now, report_id)
     report = read_json(store, f"reports/{day:%Y/%m/%d}/{report_id}.json")["ranking"]
     emit(_report_line(parts, report["rendered_counts"], report["degraded"]))
+    # Informational: BNM gold and USD rate for the Malaysia daily (D-018); does not change the result.
+    if gold is not None:
+        emit(gold_probe_line(gold(clock()), day))
     return int(
         not active or bool(pending) or first["outcome"] != "ok"
         or any(first["sources"][source.id]["status"] not in GOOD for source in eligible)
@@ -285,7 +289,7 @@ def main(env=None):
             with TemporaryDirectory(prefix="radar-live-check-", dir=env.get("RUNNER_TEMP")) as directory:
                 code = run_checks(
                     _LocalGitStore(directory), load_sources(), lines.append,
-                    probe_gdelt=env.get("RADAR_PROBE_GDELT", "true") == "true",
+                    probe_gdelt=env.get("RADAR_PROBE_GDELT", "true") == "true", gold=fetch_my_gold,
                 )
         except Exception:
             if lines and lines[-1].startswith("report "):

@@ -467,7 +467,7 @@ def _table_view(section, row):
     return None
 
 
-def _format_brief(items, snapshot, now, previous_keys, token_notice, annotations=None, ideas=()):
+def _format_brief(items, snapshot, now, previous_keys, token_notice, annotations=None, ideas=(), gold_block=None):
     heading = _heading(now)
     opening = heading if annotations is not None else heading + "\n（AI 摘要今天不可用，点开看原文）"
     blocks = [(f"<b>{escape(heading)}</b>" + escape(opening[len(heading):]), opening)]
@@ -476,7 +476,7 @@ def _format_brief(items, snapshot, now, previous_keys, token_notice, annotations
     if tables:
         blocks.append(table_block(tables))
     blocks.extend(quote_blocks("为什么热（点开看）", details))
-    return _finish_main(blocks, items, snapshot, history, shown, token_notice, annotations, ideas)
+    return _finish_main(blocks, items, snapshot, history, shown, token_notice, annotations, ideas, gold_block)
 
 
 def _render_sections(items, annotations, previous_keys, sections, headings):
@@ -537,7 +537,7 @@ def _render_sections(items, annotations, previous_keys, sections, headings):
     return tables, details, history, shown
 
 
-def _finish_main(blocks, items, snapshot, history, shown, token_notice, annotations, ideas):
+def _finish_main(blocks, items, snapshot, history, shown, token_notice, annotations, ideas, gold_block=None):
     news = []
     used = {key for row in shown for key in _fingerprints(row)}
     final_news = _select_unique(items["news"], LIMITS["news"], used)
@@ -552,6 +552,9 @@ def _finish_main(blocks, items, snapshot, history, shown, token_notice, annotati
         weather_unavailable = any(source.get("kind") == "weather" and source.get("status") not in {"ok", "empty"}
                                   for source in snapshot.get("coverage", []))
         news.append(("天气数据暂不可用" if weather_unavailable else "今天没有天气警告", None))
+    if gold_block is not None:
+        # Fixed figures from BNM, computed in code (D-018); the AI never sees or writes them.
+        blocks.append(gold_block)
     blocks.extend(quote_blocks("新闻和天气（点开看）", news))
     shown.extend(final_news + items["weather"])
     # Ideas may cite China rows too, although those appear in the separate message.
@@ -586,7 +589,7 @@ def _format_china(items, now, previous_keys, annotations=None):
     return blocks, history
 
 
-def build_brief(snapshot, now, report_id, writer=None, *, previous_keys=None, token_notice=None):
+def build_brief(snapshot, now, report_id, writer=None, *, previous_keys=None, token_notice=None, gold_block=None):
     """Build a Telegram brief from source rows and optional validated annotations."""
     items = collect_items(snapshot)
     meta = {"prompt_version": PROMPT_VERSION, "mode": "plain", "status": "no_writer", "model": None}
@@ -597,7 +600,7 @@ def build_brief(snapshot, now, report_id, writer=None, *, previous_keys=None, to
             if text is not None:
                 annotations, ideas = _model_json(text, items)
                 blocks, entries = _format_brief(
-                    items, snapshot, now, previous_keys, token_notice, annotations, ideas,
+                    items, snapshot, now, previous_keys, token_notice, annotations, ideas, gold_block,
                 )
                 china, china_entries = _format_china(items, now, previous_keys, annotations)
                 parts = split_parts(blocks, label=report_id)
@@ -606,7 +609,7 @@ def build_brief(snapshot, now, report_id, writer=None, *, previous_keys=None, to
                 return Brief(parts, meta, entries + china_entries, china_parts)
         except Exception:
             meta["status"] = "invalid_output"
-    blocks, entries = _format_brief(items, snapshot, now, previous_keys, token_notice)
+    blocks, entries = _format_brief(items, snapshot, now, previous_keys, token_notice, gold_block=gold_block)
     china, china_entries = _format_china(items, now, previous_keys)
     china_parts = split_parts(china, label=f"{report_id}-china") if china else []
     return Brief(split_parts(blocks, label=report_id), meta, entries + china_entries, china_parts)

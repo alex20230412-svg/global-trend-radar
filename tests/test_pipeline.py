@@ -106,6 +106,28 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(health["states_7d"], {"ok": 0, "partial": 4, "failed": 0, "missed": 1})
         self.assertNotIn("manifests/2026/01/01/01.json", self.store.files)
 
+    def test_gold_is_read_once_frozen_and_never_blocks_the_report(self):
+        self.collect(BASE, "collect-1-1", lambda _: [item()])
+        now = BASE + timedelta(hours=1)
+        calls = []
+
+        def broken(moment):
+            calls.append(moment)
+            raise RuntimeError("provider down")
+
+        parts = pipeline.prepare_report(self.store, self.sources, self.approved, now, "daily-2026-01-01",
+                                        gold=(broken, 4))
+        self.assertTrue(parts)
+        self.assertIn("今天读不到 BNM 金价", "\n".join(parts))
+        saved = storage.read_json(self.store, "reports/2026/01/01/daily-2026-01-01.json")
+        self.assertEqual({"internal": "internal_error"}, saved["gold"]["errors"])
+        again = pipeline.prepare_report(self.store, self.sources, self.approved, now, "daily-2026-01-01",
+                                        gold=(broken, 4))
+        self.assertEqual(parts, again)
+        self.assertEqual(1, len(calls))
+        off = pipeline.prepare_report(self.store, self.sources, self.approved, now, "preview-0900-2026-01-01")
+        self.assertNotIn("🪙", "\n".join(off))
+
     def test_manual_result_does_not_count_as_scheduled_success(self):
         self.collect(BASE, "collect-1-1", lambda _: [item()])
         now = BASE + timedelta(hours=1)

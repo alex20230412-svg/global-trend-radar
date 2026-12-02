@@ -1,12 +1,22 @@
 # STATUS
 
-最后更新 2026-11-29 MYT，ChatGPT（本分支 Draft，生产 main 不变）。
+最后更新 2026-12-02 21:30 MYT，Claude。
 
-## #55 独立中文周报与金价（Draft / WAIT_OWNER）
+## 独立中文周报 · 已合并（2026-12-02，PR #56，D-018）
 
-- 已写入独立周报代码：日报内部 label/why/context（可见内容不变）、分区域实际送达覆盖、独立 MY/全球/CN 分类、中文回退与一次 Gemini 调用、体育单列、历史不足不标新上榜、独立静音中国周报台账。既有冻结周报不补发新版。
-- 黄金仅实现离线 Decimal 计算、日期/过期检查、显示和周统计基础，配置 enabled=false，**尚未接入生产日报、来源采集或 live-check**。中国无已核实的替代来源；BNM 11/27 刚推出 v2，需实测接口；详细见 docs/gold.md。不能仅切开关上线。
-- 当前仅 Draft，未运行真实数据、未配置凭证、未改变定时，费用 RM0。测试证据见 PR；等 Owner 与 Claude 审核。
+- 周日一次 `weekly` 先发「🇲🇾 马来西亚及全球流行周报」`weekly-YYYY-Www`，再静音发「🇨🇳 中国流行周报」`weekly-YYYY-Www-china`，各有台账，重跑不重发。D-016 每日任务不用改。
+- 合并后 main 离线 CI 通过（[46890330880](https://github.com/alex20230412-svg/global-trend-radar/actions/runs/46890330880)）。
+- 21:21 MYT 用真实数据发 `weekly-preview`（[46890445546](https://github.com/alex20230412-svg/global-trend-radar/actions/runs/46890445546)）：`report delivery=SENT`、`weekly china delivery=SENT`。本周 3/3 天、前一周 3/7 天，所以不标 🆕，符合设计。
+- 预览看到的小问题（未改，待 Owner 决定谁做）：
+  - 说明栏几乎每行都是「背景待核实」，因为 11/30–12/02 的日报存档还没有中文说明；歌曲、App、维基、影视也不该显示这句。
+  - 中国 App 显示全名加宣传语（例如「抖音商城-下单返积…」），没有像中国日报那样只留名字。
+  - 生意线索在 65 字处被截断，句子不完整。
+- 第一份正式新周报：12/06（周日）09:05 MYT 后由每日任务派发。
+
+## 金价（D-017、D-018）
+
+- Owner 选 A：只在马来西亚日报放马来西亚金价；中国日报不放，也不比较。中国来源（SGE）需授权，见 docs/gold.md。
+- 现在 main 上只有离线计算 `radar/gold.py` 和关闭的 `config/gold.yaml`，没有接进任何生产代码。接线（BNM 接口实测、采集、日报显示、live-check）要另开一轮。
 
 ## ⚠️ GitHub 定时不可靠（2026-11-27 09:05 MYT）
 

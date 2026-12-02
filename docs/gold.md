@@ -7,6 +7,7 @@
 - 读法：每天出日报时读一次 `api.bnm.gov.my`（先查 robots，带 `Accept: application/vnd.BNM.API.v1+json`）；美元汇率读不到时改读 data.gov.my 的同一张 17:00 表。读不到就显示「今天读不到 BNM 金价」，日报照常发出。报价超过 4 天显示「已超过 4 天，暂不显示」；汇率缺失只显示令吉。
 - 冻结：读到的数字和错误代码存进当天的报告存档（`gold` 字段），补发时不会重读。
 - 开关：`config/gold.yaml` 的 `enabled`。先在 main 上跑 live-check（会多一行 `gold state=...`）核对真实数字，确认后才打开。
+- 2026-12-02 实测：live-check [46894050392](https://github.com/alex20230412-svg/global-trend-radar/actions/runs/46894050392) 读到 12/2 Kijang Emas 1 oz 买 RM15,178、卖 RM15,819，每克中间价 RM498.26；BNM 17:00 美元 4.1635，每克约 US$119.67。之后打开开关。
 
 
 2026-11-29；Owner 允许另找真实本地投资金来源。当前仅离线计算基础，配置默认关闭，**无网络读取和生产接线**。

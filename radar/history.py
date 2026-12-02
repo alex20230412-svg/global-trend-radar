@@ -108,3 +108,30 @@ def previous_brief_keys(store, day):
         else:
             keys.update(entry["key"] for entry in entries)
     return keys if found else None
+
+
+CHINA_SECTIONS = {"china", "cn_tv", "cn_movie", "cn_novel", "cn_music", "cn_apps"}
+
+
+def read_regional_daily_entries(store, day, *, china=False):
+    """Validate the actual regional delivery independently; never count previews."""
+    report_id = f"daily-{day.isoformat()}"
+    try:
+        payload = read_json(store, f"reports/{day:%Y/%m/%d}/{report_id}.json")
+        if not isinstance(payload, dict):
+            return None
+        delivery_id = report_id + ("-china" if china else "")
+        ledger = read_json(store, f"deliveries/{delivery_id}.json")
+        sent = ledger.get("parts") if isinstance(ledger, dict) else None
+        messages = payload.get("china_parts" if china else "parts")
+        if (not isinstance(sent, list) or not sent or not isinstance(messages, list)
+                or len(sent) != len(messages) or any(
+                    not isinstance(part, dict) or part.get("delivery_state") not in {"SENT", "CONFIRMED"}
+                    for part in sent)):
+            return None
+        entries = _entries(payload)
+        if entries is None:
+            return None
+        return [entry for entry in entries if (entry["section"] in CHINA_SECTIONS) == china]
+    except (ValueError, TypeError, KeyError):
+        return None

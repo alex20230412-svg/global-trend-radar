@@ -193,12 +193,12 @@ class WeeklyRoutingTests(unittest.TestCase):
         self.assertEqual(0, self._report())
         self.assertIsNotNone(self.store.read(weekly_archive_key(WEEK)))
         self.assertIsNotNone(self.store.read(f"deliveries/{WEEK}.json"))
-        self.assertEqual(["getChat", "sendMessage"], [method for method, _ in self.calls])
+        self.assertEqual(["getChat", "sendMessage", "sendMessage"], [method for method, _ in self.calls])
         self.assertEqual(0, self._report())
         self.assertEqual(0, self._report(action="resume", env={
             "GITHUB_EVENT_NAME": "workflow_dispatch", "RADAR_REPORT_ID": WEEK,
         }))
-        self.assertEqual(["getChat", "sendMessage"], [method for method, _ in self.calls])
+        self.assertEqual(["getChat", "sendMessage", "sendMessage"], [method for method, _ in self.calls])
 
     def test_manual_weekly_preview_has_separate_number_and_can_run_in_stage_b(self):
         self.assertEqual(0, self._report(action="weekly-preview", env={

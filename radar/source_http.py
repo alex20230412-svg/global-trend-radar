@@ -26,6 +26,9 @@ CONNECT_TIMEOUT = 8.0
 GITHUB_ARCHIVE_HOST = "api.github.com"
 WEIBO_ARCHIVE_PATH = "/repos/justjavac/weibo-trending-hot-search/contents/raw"
 WEIBO_ARCHIVE_FILE = re.compile(re.escape(WEIBO_ARCHIVE_PATH) + r"/[0-9]{4}-[0-9]{2}-[0-9]{2}\.json")
+# Bank Negara Malaysia OpenAPI (Kijang Emas and the 17:00 USD rate, D-018); v1 needs this Accept header.
+BNM_API_HOST = "api.bnm.gov.my"
+BNM_API_ACCEPT = "application/vnd.BNM.API.v1+json"
 SINGLE_READ_ORIGINS = {GITHUB_ARCHIVE_HOST, "wikimedia.org", "www.chinanews.com.cn", "top.baidu.com"}
 ARCHIVE_TOKEN = re.compile(r"[!-~]{20,512}")
 # Hosts whose robots.txt may be fetched only because the origin redirected robots.txt there.
@@ -44,6 +47,7 @@ HOSTS = frozenset({
     "rss.marketingtools.apple.com",
     *SINGLE_READ_ORIGINS,
     GDELT_HOST,
+    BNM_API_HOST,
 })
 
 
@@ -217,6 +221,8 @@ class SourceHttp:
         deadline = self.clock() + max(12, (read_timeout or 0) + 5)
         try:
             headers = {"User-Agent": USER_AGENT, "Host": target.host, "Accept-Encoding": "identity"}
+            if target.host == BNM_API_HOST and target.path != "/robots.txt":
+                headers["Accept"] = BNM_API_ACCEPT
             if _archive_request(target):
                 headers["Accept"] = "application/vnd.github.raw+json"
                 token = os.environ.get("RUN_METADATA_TOKEN", "")

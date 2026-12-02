@@ -217,16 +217,18 @@ class LiveCheckTests(unittest.TestCase):
             print(ERROR, file=sys.stderr)
             raise SourceError(ERROR)
 
+        gold = {"my": None, "fx": None, "errors": {"kijang": "network_error"}}
         with patch.object(livecheck, "load_sources", return_value=[self.trends]), patch.object(
             livecheck, "collect_source", side_effect=noisy_source,
-        ):
+        ), patch.object(livecheck, "fetch_my_gold", return_value=gold):
             stdout, stderr = StringIO(), StringIO()
             with redirect_stdout(stdout), redirect_stderr(stderr):
                 self.assertEqual(1, livecheck.main(ENV))
         self.assertEqual("", stderr.getvalue())
-        source, report = stdout.getvalue().splitlines()
+        source, report, gold_line = stdout.getvalue().splitlines()
         self.assertRegex(source, SOURCE_LINE)
         self.assertRegex(report, REPORT_LINE)
+        self.assertEqual("gold state=unavailable kijang=network_error", gold_line)
         self.assertIn("reason=source_unavailable", source)
         for sentinel in (TITLE, URL, BODY, ERROR):
             self.assertNotIn(sentinel, stdout.getvalue())

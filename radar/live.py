@@ -19,6 +19,7 @@ from .sources import load_sources
 from .storage import CODE_REPO, PrivateGitStore, PublicationError, StorageError, github_object, json_bytes, read_json
 from .weekly import WEEKLY_CRON, WEEKLY_REPORT_ID, prepare_weekly, weekly_archive_key, weekly_key
 from .youtube import fetch_youtube, load_youtube_config, render_youtube
+from .gold import fetch_my_gold, load_gold_config
 from .weekly_v2 import prepare_weekly_pair, weekly_china_id
 
 
@@ -177,6 +178,24 @@ def _frozen_payload(store, report_id, approved):
     return payload["parts"]
 
 
+def _gold():
+    """(loader, max age) when the Malaysia gold line is switched on (D-018), else None."""
+    try:
+        config = load_gold_config()
+    except ValueError:
+        print("gold status=invalid_config")
+        return None
+    if not config["enabled"]:
+        return None
+
+    def loader(now):
+        value = fetch_my_gold(now)
+        print(f"gold status={'ok' if value['my'] else 'unavailable'} fx={'ok' if value['fx'] else 'missing'}")
+        return value
+
+    return loader, config["max_age_days"]
+
+
 def _send_youtube_supplement(store, execution, report_id, main_status, telegram, raw_key):
     """Isolate the one-shot supplement from the saved brief and its delivery result."""
     code, items, sent = "invalid_payload", 0, "NOT_SENT"
@@ -292,7 +311,7 @@ def _report(store, sources, approved, env, execution, created, now, schedule_fro
         local = now.astimezone(MYT)
         report_id = f"preview-{local:%H%M}-{local.date().isoformat()}"
         parts = prepare_report(store, sources, approved, now, report_id, schedule_from=schedule_from,
-                               writer=_writer(env), token_notice=notice)
+                               writer=_writer(env), token_notice=notice, gold=_gold())
     elif action == "send":
         day = created.astimezone(MYT).date()
         if day != now.astimezone(MYT).date():
@@ -305,8 +324,9 @@ def _report(store, sources, approved, env, execution, created, now, schedule_fro
         if target and now < target:
             raise StorageError("report_before_target")
         report_id = f"{'smoke' if smoke else 'daily'}-{day.isoformat()}"
-        parts = prepare_report(store, sources, approved, now, report_id,
-                               target_at=target, schedule_from=schedule_from, writer=_writer(env), token_notice=notice)
+        parts = prepare_report(store, sources, approved, now, report_id, target_at=target,
+                               schedule_from=schedule_from, writer=_writer(env), token_notice=notice,
+                               gold=None if smoke else _gold())
     else:
         if action not in {"resume", "confirm_received", "confirm_unsent"} or not (
             REPORT_ID.fullmatch(requested) or WEEKLY_REPORT_ID.fullmatch(requested) or weekly_china_id(requested)

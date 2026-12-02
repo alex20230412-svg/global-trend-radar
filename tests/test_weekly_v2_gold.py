@@ -9,7 +9,7 @@ from radar.gold import bnm_cross, ecb_cross, kijang_mid, snapshot, display_block
 from radar.history import read_regional_daily_entries
 from radar.storage import json_bytes
 from radar.weekly import weekly_archive_key
-from radar.weekly_v2 import build_weekly_pair, prepare_weekly_pair, weekly_china_id
+from radar.weekly_v2 import _sentence, build_weekly_pair, prepare_weekly_pair, weekly_china_id
 
 DAY = date(2026, 11, 29)
 WEEK = "weekly-2026-W48"
@@ -129,3 +129,29 @@ class GoldTests(unittest.TestCase):
         stats = weekly_stats([value, value], "my", DAY-timedelta(days=6), DAY)
         self.assertEqual(1, stats["count"])
         self.assertIsNone(stats["change"])
+
+
+class DisplayTests(unittest.TestCase):
+    """Problems seen in the first real weekly preview (2026-12-02)."""
+
+    def test_no_filler_note_and_app_names_without_taglines(self):
+        store = Store()
+        store.seed(DAY, [entry("malaysia", "a", "court"),
+                         entry("music", "s", "Selesa", artist="Hael Husaini"),
+                         entry("apps", "p", "Pinduoduo - Shop and save"),
+                         entry("cn_apps", "d", "抖音商城-下单返积分、退货包运费"),
+                         entry("cn_tv", "t", "九门")])
+        main, china = build_weekly_pair(store, DAY, WEEK)
+        for text in (visible(main), visible(china)):
+            self.assertNotIn("背景待核实", text)
+        self.assertIn(" 抖音商城\n", visible(china))
+        self.assertIn("抖音商城-下单返积分、退货包运费 · 1 天", visible(china))
+        self.assertIn(" Pinduoduo\n", visible(main))
+        self.assertIn("Selesa — Hael Husaini · 1 天 🔗", visible(main))
+
+    def test_ideas_are_whole_sentences(self):
+        short = "可先访谈社区活动参与者，了解报名难点。"
+        self.assertEqual(short, _sentence(short))
+        long = "跨境电商平台在东南亚持续活跃，可考虑为本地小商家提供上架和客服代运营服务。" + "并且" * 40
+        self.assertEqual("跨境电商平台在东南亚持续活跃，可考虑为本地小商家提供上架和客服代运营服务。", _sentence(long))
+        self.assertEqual("", _sentence("没有句号" * 40))

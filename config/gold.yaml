@@ -1,7 +1,7 @@
 # D-018 (Owner 2026-12-02): gold appears only in the Malaysia daily. No China price, no comparison,
 # until a cleared China source exists (SGE quotes need a licence, see docs/gold.md).
-# Switch on only after live-check on main shows real BNM figures.
-enabled: false
+# Switched on 2026-12-02 after live-check run 46894050392 on main read real BNM figures.
+enabled: true
 my_source: bnm_kijang_emas
 fx_source: bnm_1700
 fx_fallback: data_gov_my_1700

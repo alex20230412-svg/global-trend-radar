@@ -1,22 +1,24 @@
 # STATUS
 
-最后更新 2026-12-02 21:30 MYT，Claude。
+最后更新 2026-12-02 22:20 MYT，Claude。
 
-## 独立中文周报 · 已合并（2026-12-02，PR #56，D-018）
+## 🪙 马来西亚日报金价 · 已上线（2026-12-02，D-018）
+
+- 只在马来西亚日报，放在「新闻和天气」前：BNM Kijang Emas 1 oz 买卖中间价 ÷ 31.105 g，显示每克 RM 和 US$（BNM 17:00 美元中间价），附报价日期和来源。中国那条不放，也不比较。
+- #59 加入读取（开关关闭）；main 上 live-check [46894050392](https://github.com/alex20230412-svg/global-trend-radar/actions/runs/46894050392) 读到 `kijang=2026-12-02 buy=15178 sell=15819 rm_g=498.26 fx=fx_bnm usd_myr=4.1635 usd_g=119.67`；#60 打开开关。
+- 预览 [46899225667](https://github.com/alex20230412-svg/global-trend-radar/actions/runs/46899225667)（22:09 MYT）：`gold status=ok fx=ok`、`report delivery=SENT`、`china status=ok sent=SENT`、`youtube status=ok items=16 sent=SENT`。显示「每克 RM498.26 ≈ US$119.67」，中国那条没有金价。
+- 21:57 的那次预览 [46897162335](https://github.com/alex20230412-svg/global-trend-radar/actions/runs/46897162335) 几乎是空的（「数据来源 0/34」），原因是当天 12:27 之后没有采集，与金价无关；补跑采集 [46897383873](https://github.com/alex20230412-svg/global-trend-radar/actions/runs/46897383873) 后才发 22:09 那份。中间一次预览在 checkout 卡住被取消，没有发出。
+- 读不到 BNM 时显示「今天读不到 BNM 金价」，日报照常发出；报价超过 4 天不显示；汇率缺失只显示令吉。数字冻结在当天报告存档的 `gold` 字段。
+
+## 独立中文周报 · 已合并（2026-12-02，PR #56、#58，D-018）
 
 - 周日一次 `weekly` 先发「🇲🇾 马来西亚及全球流行周报」`weekly-YYYY-Www`，再静音发「🇨🇳 中国流行周报」`weekly-YYYY-Www-china`，各有台账，重跑不重发。D-016 每日任务不用改。
-- 合并后 main 离线 CI 通过（[46890330880](https://github.com/alex20230412-svg/global-trend-radar/actions/runs/46890330880)）。
-- 21:21 MYT 用真实数据发 `weekly-preview`（[46890445546](https://github.com/alex20230412-svg/global-trend-radar/actions/runs/46890445546)）：`report delivery=SENT`、`weekly china delivery=SENT`。本周 3/3 天、前一周 3/7 天，所以不标 🆕，符合设计。
-- 预览看到的小问题（未改，待 Owner 决定谁做）：
-  - 说明栏几乎每行都是「背景待核实」，因为 11/30–12/02 的日报存档还没有中文说明；歌曲、App、维基、影视也不该显示这句。
-  - 中国 App 显示全名加宣传语（例如「抖音商城-下单返积…」），没有像中国日报那样只留名字。
-  - 生意线索在 65 字处被截断，句子不完整。
-- 第一份正式新周报：12/06（周日）09:05 MYT 后由每日任务派发。
+- 21:21 MYT 真实 `weekly-preview`（[46890445546](https://github.com/alex20230412-svg/global-trend-radar/actions/runs/46890445546)）两条都送达。看到的三个问题已由 #58 修好：没有说明就不写「背景待核实」；App 表格只显示名字；生意线索不在半句截断。
+- 第一份正式新周报：12/06（周日）09:05 MYT 后由每日任务派发。上一周只有 3 天记录，这次不会标 🆕。
 
-## 金价（D-017、D-018）
+## ⚠️ 采集几乎只靠每天 08:40
 
-- Owner 选 A：只在马来西亚日报放马来西亚金价；中国日报不放，也不比较。中国来源（SGE）需授权，见 docs/gold.md。
-- 现在 main 上只有离线计算 `radar/gold.py` 和关闭的 `config/gold.yaml`，没有接进任何生产代码。接线（BNM 接口实测、采集、日报显示、live-check）要另开一轮。
+- 12/01 12:00 UTC 之后，GitHub 自己的每小时采集只触发过一次（12/02 04:27 UTC）。日报靠 D-016 任务在 08:40 先派发采集，所以照常；但白天或晚上临时发预览前，要先手动派发一次采集。
 
 ## ⚠️ GitHub 定时不可靠（2026-11-27 09:05 MYT）
 

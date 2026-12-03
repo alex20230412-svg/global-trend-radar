@@ -1,0 +1,230 @@
+"""Multi-outlet stories (D-019): synthetic headlines and a fake model only."""
+from datetime import UTC, datetime, timedelta
+import json
+import unittest
+from unittest.mock import patch
+
+from radar import pipeline
+from radar.brief import build_brief
+from radar.delivery import _message_text
+from radar.news import NEWS_SCHEMA, already_pushed, group_stories, headline_pool, pushed_record
+from radar.storage import json_bytes
+
+NOW = datetime(2026, 12, 3, 4, 40, tzinfo=UTC)  # 12:40 MYT
+
+
+def head(title, url, publisher, source_id, hours=1):
+    return {"title": title, "url": url, "source_id": source_id, "publisher": publisher, "language": "en",
+            "published_at": (NOW - timedelta(hours=hours)).isoformat()}
+
+
+POOL = [
+    head("Three men arrested over leaked SPM 2026 question papers", "https://mm.example/1", "malay mail", "malay_mail"),
+    head("SPM bocor: 8 kertas dijadual semula", "https://fmt.example/1", "free malaysia today", "fmt"),
+    head("Over 400k SPM candidates face resits after leak", "https://mk.example/1", "malaysiakini", "malaysiakini"),
+    head("6科8试卷泄题明年须重考", "https://mkzh.example/1", "malaysiakini", "malaysiakini_zh"),
+    head("SPM Paper Leak A Betrayal of Trust", "https://bn.example/1", "bernama", "bernama"),
+    head("Tunku Nazaruddin files suit at High Court", "https://mk.example/2", "malaysiakini", "malaysiakini"),
+    head("Negeri Sembilan ruler dispute goes to court", "https://fmt.example/2", "free malaysia today", "fmt"),
+    head("Old story", "https://mm.example/old", "malay mail", "malay_mail", hours=30),
+]
+
+
+class FakeWriter:
+    """Answers the brief call and the news call; records which schema each call asked for."""
+
+    def __init__(self, stories, brief=None):
+        self.stories, self.brief, self.calls = stories, brief, []
+
+    def write(self, system, prompt, schema=None):
+        self.calls.append(schema)
+        if schema is NEWS_SCHEMA:
+            return json.dumps({"stories": self.stories}), "ok", "fake"
+        if self.brief is None:
+            return None, "http_429", "fake"
+        return json.dumps(self.brief), "ok", "fake"
+
+
+SPM = {"ids": ["h1", "h2", "h3", "h4", "h5"], "label": "SPM 试卷泄题", "why": "多科试卷外泄，考生须重考，警方已逮捕嫌犯"}
+RULER = {"ids": ["h6", "h7"], "label": "森州严端之争上法庭", "why": "东姑纳扎鲁丁入禀高庭"}
+
+
+class GroupTests(unittest.TestCase):
+    def test_counts_publishers_from_our_records(self):
+        pool = headline_pool({"news_pool": POOL}, NOW)
+        self.assertEqual(7, len(pool))  # the 30-hour-old headline is left out
+        stories, status = group_stories(pool, FakeWriter([RULER, SPM]))
+        self.assertEqual("ok", status)
+        self.assertEqual(["SPM 试卷泄题", "森州严端之争上法庭"], [story["label"] for story in stories])
+        # Malaysiakini English and Chinese are one publisher.
+        self.assertEqual(4, stories[0]["count"])
+        self.assertEqual(["马新社", "FMT", "马来邮报", "当今大马"], stories[0]["outlets"])
+
+    def test_refuses_invented_ids_numbers_and_double_use(self):
+        pool = headline_pool({"news_pool": POOL}, NOW)
+        bad = [
+            {"ids": ["h1", "h99"], "label": "假新闻", "why": ""},                       # one real outlet only
+            {"ids": ["h1", "h2"], "label": "500 人被捕", "why": "x"},                    # number not in titles
+            {"ids": ["h3", "h4"], "label": "同一家媒体", "why": ""},                    # Malaysiakini twice
+            {"ids": ["h1", "h5"], "label": "SPM 泄题", "why": "有 99 人涉案"},           # why dropped, label kept
+            {"ids": ["h1", "h2"], "label": "重复使用", "why": ""},                      # h1 already used
+        ]
+        stories, _ = group_stories(pool, FakeWriter(bad))
+        self.assertEqual([("SPM 泄题", "", 2)], [(s["label"], s["why"], s["count"]) for s in stories])
+
+    def test_failures_mean_no_stories(self):
+        pool = headline_pool({"news_pool": POOL}, NOW)
+
+        class Broken:
+            def write(self, system, prompt):  # an old writer without the schema argument
+                return "{}", "ok", None
+
+        self.assertEqual([], group_stories(pool, Broken())[0])
+        self.assertEqual(([], "no_writer"), group_stories(pool, None))
+        self.assertEqual([], group_stories(pool, FakeWriter("not a list"))[0])
+
+
+def snapshot(**extra):
+    return {"generated_at": NOW.isoformat(), "coverage": [], "malaysia": [], "global": [], "fresh": [],
+            "platforms": [], "weather": [], "news_pool": POOL, **extra}
+
+
+class BriefTests(unittest.TestCase):
+    def test_story_rows_and_news_order(self):
+        local = [{"title": "Trump clears Syria for military assistance", "url": "https://fmt.example/9",
+                  "source_id": "fmt"}]
+        writer = FakeWriter([SPM, RULER])
+        brief = build_brief(snapshot(local_news=local), NOW, "daily-2026-12-03", writer)
+        text = "\n".join(_message_text(part) for part in brief.parts)
+        self.assertIn(" 1     4家  SPM 试卷泄题 📰", text)
+        self.assertIn("📰 1. SPM 试卷泄题 · 多科试卷外泄，考生须重考，警方已逮捕嫌犯（4 家在报：马新社、", text)
+        news = text[text.index("新闻和天气"):]
+        self.assertLess(news.index("森州严端之争上法庭"), news.index("Trump clears Syria"))
+        self.assertIn("（2 家在报）", news)
+        self.assertNotIn("SPM 试卷泄题", news)  # already in the hot list
+        self.assertEqual(["spm 试卷泄题", "森州严端之争上法庭"], [record["key"] for record in brief.stories])
+        self.assertEqual([None, NEWS_SCHEMA], writer.calls)
+        self.assertEqual("ok", brief.meta["news_status"])
+        self.assertNotIn("📰", "\n".join(_message_text(part) for part in brief.china_parts))
+
+    def test_trend_row_already_carrying_the_story_wins(self):
+        trend = [{"title": "spm leak", "volume_raw": "2000+", "url": "https://mm.example/1", "geo": "MY",
+                  "related": []}]
+        brief = build_brief(snapshot(malaysia=trend), NOW, "daily-2026-12-03", FakeWriter([SPM]))
+        self.assertNotIn("📰", "\n".join(_message_text(part) for part in brief.parts))
+
+    def test_without_stories_the_brief_is_unchanged(self):
+        plain = build_brief(snapshot(news_pool=[]), NOW, "daily-2026-12-03")
+        self.assertNotIn("📰", "\n".join(_message_text(part) for part in plain.parts))
+        self.assertEqual("no_headlines", plain.meta["news_status"])
+        self.assertEqual([], plain.stories)
+
+
+class MemoryStore:
+    size_kib = 5
+
+    def __init__(self):
+        self.files = {}
+
+    def read(self, key):
+        return self.files.get(key)
+
+    def publish(self, files, message):
+        self.files.update(files)
+
+
+class FakeReport:
+    def __init__(self):
+        self.snapshot = {"news_pool": POOL}
+
+
+class AlertTests(unittest.TestCase):
+    def run_alert(self, store, stories, report_id="news-2026-12-03-12"):
+        with patch.object(pipeline, "_build_from_store",
+                          return_value=(FakeReport(), [{"source_id": "fmt"}], {})):
+            return pipeline.prepare_news_alert(store, [], {"fmt"}, NOW, report_id, writer=FakeWriter(stories))
+
+    def test_alert_needs_four_outlets_and_is_frozen(self):
+        store = MemoryStore()
+        parts = self.run_alert(store, [SPM, RULER])
+        text = "\n".join(_message_text(part) for part in parts)
+        self.assertIn("SPM 试卷泄题（4 家在报：马新社、FMT、马来邮报、当今大马）", text)
+        self.assertNotIn("森州", text)  # two outlets: not enough for an alert
+        saved = json.loads(store.files["reports/2026/12/03/news-2026-12-03-12.json"])
+        self.assertEqual(["spm 试卷泄题"], [story["key"] for story in saved["stories"]])
+        self.assertEqual(parts, self.run_alert(store, []))  # rerun in the same hour: same parts
+
+    def test_story_already_in_the_daily_or_an_earlier_alert_is_not_repeated(self):
+        store = MemoryStore()
+        record = pushed_record({"label": "SPM 泄题案", "count": 4,
+                                "headlines": [{"url": "https://fmt.example/1"}]})
+        store.files["reports/2026/12/03/daily-2026-12-03.json"] = json_bytes({"news_stories": [record]})
+        self.assertEqual([], self.run_alert(store, [SPM]))
+        saved = json.loads(store.files["reports/2026/12/03/news-2026-12-03-12.json"])
+        self.assertEqual([{"label": "SPM 试卷泄题", "count": 4, "pushed": True}], saved["candidates"])
+        self.assertEqual([], self.run_alert(store, [SPM], "news-2026-12-03-18"))
+
+    def test_number_the_titles_lack_drops_only_the_explanation(self):
+        pool = headline_pool({"news_pool": POOL}, NOW)
+        stories, _ = group_stories(pool, FakeWriter([{**SPM, "why": "警方逮捕三人"}]))
+        self.assertEqual("", stories[0]["why"])
+        brief = build_brief(snapshot(), NOW, "daily-2026-12-03", FakeWriter([{**SPM, "why": "警方逮捕三人"}]))
+        self.assertIn("📰 1. SPM 试卷泄题 · 4 家在报：", "\n".join(_message_text(part) for part in brief.parts))
+
+    def test_name_match_also_counts(self):
+        self.assertTrue(already_pushed({"label": "SPM 试卷泄题", "headlines": [{"url": "https://x/1"}]},
+                                       [{"key": "spm 试卷泄题", "urls": []}]))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class LiveActionTests(unittest.TestCase):
+    """The news-alert action through live._report, with a fake Telegram."""
+
+    def setUp(self):
+        self.store, self.sent = MemoryStore(), []
+        from radar.delivery import TelegramClient
+        self.telegram = TelegramClient("1:" + "a" * 35, "1357", request=self.request)
+
+    def request(self, _token, method, payload):
+        self.sent.append(method)
+        chat = {"id": 1357, "type": "private"}
+        return 200, {"ok": True, "result": chat if method == "getChat" else {"chat": chat, "message_id": 4}}
+
+    def run_action(self, stories):
+        from contextlib import redirect_stdout
+        import io
+        from radar import live
+        env = {"GITHUB_EVENT_NAME": "workflow_dispatch", "RADAR_STAGE": "c-scheduled",
+               "RADAR_REPORT_ACTION": "news-alert"}
+        out = io.StringIO()
+        with (
+            patch.object(live, "_telegram", return_value=self.telegram),
+            patch.object(live, "_writer", return_value=FakeWriter(stories)),
+            patch.object(live, "_send_china_message") as china,
+            patch.object(live, "_send_youtube_supplement") as youtube,
+            patch.object(pipeline, "_build_from_store", return_value=(FakeReport(), [{"source_id": "fmt"}], {})),
+            redirect_stdout(out),
+        ):
+            code = live._report(self.store, [], {"fmt"}, env, "news-test", NOW, NOW, None)
+            china.assert_not_called()
+            youtube.assert_not_called()
+        return code, out.getvalue()
+
+    def test_sends_once_and_stays_quiet_without_news(self):
+        code, out = self.run_action([SPM])
+        self.assertEqual(0, code)
+        self.assertIn("report delivery=SENT", out)
+        self.assertIn("news status=sent", out)
+        self.assertIsNotNone(self.store.read("deliveries/news-2026-12-03-12.json"))
+        count = self.sent.count("sendMessage")
+        self.assertEqual((0, ), self.run_action([SPM])[:1])  # rerun: same ledger, nothing new sent
+        self.assertEqual(count, self.sent.count("sendMessage"))
+
+    def test_nothing_new_sends_nothing(self):
+        code, out = self.run_action([RULER])
+        self.assertEqual(0, code)
+        self.assertIn("news status=none", out)
+        self.assertEqual([], self.sent)

@@ -12,6 +12,7 @@ on:
           - preview
           - weekly-preview
           - weekly
+          - news-alert
           - resume
           - confirm_received
           - confirm_unsent

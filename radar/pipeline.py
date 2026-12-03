@@ -3,12 +3,14 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import hashlib
+import re
 from html import escape
 
 from .brief import build_brief
 from .delivery import send_parts, split_parts
 from .diagnostics import diagnostic
 from .gold import my_gold_block
+from .news import ALERT_OUTLETS, alert_blocks, already_pushed, group_stories, headline_pool, pushed_record
 from .history import previous_brief_keys
 from .report import build_report
 from .scoring import trend_key
@@ -302,17 +304,7 @@ def _coverage(timeline, sources, approved, now):
     return coverage
 
 
-def prepare_report(store, sources, approved, now, report_id, *, target_at=None, schedule_from=None,
-                   writer=None, token_notice=None, gold=None):
-    """gold: optional (loader, max_age_days) for the Malaysia gold line; read once, frozen with the report."""
-    year, month, day = report_id.rsplit("-", 3)[-3:]
-    path = f"reports/{year}/{month}/{day}/{report_id}"
-    saved = read_json(store, f"{path}.json")
-    if saved:
-        if not set(saved["source_ids"]) <= approved:
-            raise StorageError("report_source_approval_changed")
-        return saved["parts"]
-    now = instant(now)
+def _build_from_store(store, sources, approved, now, target_at=None, schedule_from=None):
     timeline, missed, health = _window(store, now, schedule_from)
     coverage = _coverage(timeline, sources, approved, now)
     eligible = {source.id for source in sources if not source_policy(source, approved)}
@@ -328,6 +320,67 @@ def prepare_report(store, sources, approved, now, report_id, *, target_at=None, 
     }
     report = build_report(rows, coverage, now=now, target_at=target_at, missed_slots=missed,
                           historical_coverage=historical_coverage)
+    return report, rows, health
+
+
+NEWS_ALERT_ID = re.compile(r"news-(\d{4})-(\d{2})-(\d{2})-(\d{2})\Z")
+
+
+def news_alert_key(report_id):
+    year, month, day, _hour = NEWS_ALERT_ID.fullmatch(report_id).groups()
+    return f"reports/{year}/{month}/{day}/{report_id}.json"
+
+
+def pushed_today(store, day):
+    """Stories already sent today: the daily brief and earlier alerts. Previews do not count."""
+    folder = f"reports/{day:%Y/%m/%d}"
+    pushed = list((read_json(store, f"{folder}/daily-{day.isoformat()}.json") or {}).get("news_stories") or [])
+    for number in range(24):
+        alert = read_json(store, f"{folder}/news-{day.isoformat()}-{number:02d}.json")
+        if alert:
+            pushed.extend(alert.get("stories") or [])
+    return pushed
+
+
+def prepare_news_alert(store, sources, approved, now, report_id, *, writer=None, minimum=ALERT_OUTLETS):
+    """Daytime alert (D-019): new stories carried by at least four outlets. [] means nothing to send.
+
+    Frozen like a report, so a rerun in the same hour sends the same parts or stays quiet.
+    """
+    key = news_alert_key(report_id)
+    saved = read_json(store, key)
+    if saved:
+        if not set(saved["source_ids"]) <= approved:
+            raise StorageError("report_source_approval_changed")
+        return saved["parts"]
+    now = instant(now)
+    report, rows, _health = _build_from_store(store, sources, approved, now)
+    local = now.astimezone(MYT)
+    stories, status = group_stories(headline_pool(report.snapshot, now), writer)
+    pushed = pushed_today(store, local.date())
+    fresh = [story for story in stories if story["count"] >= minimum and not already_pushed(story, pushed)][:3]
+    parts = split_parts(alert_blocks(fresh, local), label=report_id) if fresh else []
+    store.publish({key: json_bytes({
+        "parts": parts, "stories": [pushed_record(story) for story in fresh], "news_status": status,
+        "candidates": [{"label": story["label"], "count": story["count"],
+                        "pushed": already_pushed(story, pushed)} for story in stories],
+        "source_ids": sorted({row["source_id"] for row in rows}),
+    })}, "Record news alert")
+    return parts
+
+
+def prepare_report(store, sources, approved, now, report_id, *, target_at=None, schedule_from=None,
+                   writer=None, token_notice=None, gold=None):
+    """gold: optional (loader, max_age_days) for the Malaysia gold line; read once, frozen with the report."""
+    year, month, day = report_id.rsplit("-", 3)[-3:]
+    path = f"reports/{year}/{month}/{day}/{report_id}"
+    saved = read_json(store, f"{path}.json")
+    if saved:
+        if not set(saved["source_ids"]) <= approved:
+            raise StorageError("report_source_approval_changed")
+        return saved["parts"]
+    now = instant(now)
+    report, rows, health = _build_from_store(store, sources, approved, now, target_at, schedule_from)
     gold_value, gold_block = None, None
     if gold is not None:
         loader, max_age = gold
@@ -344,7 +397,7 @@ def prepare_report(store, sources, approved, now, report_id, *, target_at=None, 
     store.publish({
         f"{path}.json": json_bytes({"parts": parts, "ranking": report.snapshot, "brief": brief.meta,
                                     "brief_entries": brief.entries, "china_parts": brief.china_parts,
-                                    "gold": gold_value,
+                                    "gold": gold_value, "news_stories": brief.stories,
                                     "source_ids": sorted({row["source_id"] for row in rows})}),
         f"{path}.md": (report.markdown.rstrip() + "\n").encode(),
         f"health/{year}/{month}/{day}.json": json_bytes(health),

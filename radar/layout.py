@@ -65,7 +65,7 @@ def table_row(rank, metric, title, *, metric_width=7, marker=False, app_name=Non
         prefix += " " * (metric_width - table_width(value)) + value + "  "
     end = _truncate(_clean_line(suffix), 10, _width)
     if marker:
-        end += " 🆕"
+        end += " 🆕" if marker is True else f" {marker}"
     return prefix + _truncate(_clean_line(title), max(0, TABLE_LIMIT - table_width(prefix + end)), _width) + end
 
 

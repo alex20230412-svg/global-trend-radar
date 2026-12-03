@@ -165,8 +165,11 @@ def _article_matcher(trends, news, config):
             for topic, identities in matches.items()}
 
 
-def _independent_media(articles, config, *, distinguish_language=False):
-    """Collapse duplicate wire headlines and group by publisher."""
+def _independent_media(articles, config, *, distinguish_language=False, newest=False):
+    """Collapse duplicate wire headlines and group by publisher.
+
+    newest=True keeps each outlet's latest headline (the daily news list); otherwise its earliest.
+    """
     accepted = []
     evidence = sorted(articles, key=lambda item: (item.article_at, item.source, item.url))
     for item in evidence:
@@ -177,7 +180,7 @@ def _independent_media(articles, config, *, distinguish_language=False):
         accepted.append(item)
     by_source = {}
     publishers = set()
-    for item in accepted:
+    for item in reversed(accepted) if newest else accepted:
         name = item.row.get("publisher") or PUBLISHERS.get(item.source, item.source)
         publisher = trend_key(name)
         publisher = PUBLISHERS.get(publisher, publisher)
@@ -392,9 +395,19 @@ def rank_observations(rows, coverage, now, config, historical_coverage):
     eligible_news = {(item.source, item.at, item.url) for item in news}
     news_current = [item for item in current if (item.source, item.at, item.url) in eligible_news]
     local_news = sorted(
-        _independent_media(news_current, config, distinguish_language=True).values(),
+        _independent_media(news_current, config, distinguish_language=True, newest=True).values(),
         key=row_priority, reverse=True,
     )
+    # Every current Malaysian headline, newest first, so the brief can find stories that several
+    # outlets carry (D-019). Only titles, links, outlets and times, as for other rows.
+    pool, pool_urls = [], set()
+    for item in sorted(news_current, key=lambda item: (item.article_at, item.source, item.url), reverse=True):
+        if item.url in pool_urls:
+            continue
+        pool_urls.add(item.url)
+        pool.append({"title": item.row["title"], "url": item.url, "source_id": item.source,
+                     "publisher": PUBLISHERS.get(item.source, item.source),
+                     "language": item.row.get("language"), "published_at": item.article_at.isoformat()})
     social = defaultdict(list)
     charts = defaultdict(list)
     china = []
@@ -445,6 +458,7 @@ def rank_observations(rows, coverage, now, config, historical_coverage):
         "new": new_rank[:config["new_limit"]],
         "rising": rising_rank[:config["rising_limit"]],
         "local_news": [_topic_entry(item, _first_seen([item]), config) for item in local_news[:config["local_news_limit"]]],
+        "news_pool": pool[:config.get("news_pool_limit", 120)],
         "platforms": {source: items[:config["platform_limit"]] for source, items in sorted(social.items())},
         "charts": {source: items[:config.get("chart_limit", 10)] for source, items in sorted(charts.items())},
         "china": china[:30],

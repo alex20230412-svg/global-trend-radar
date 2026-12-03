@@ -398,10 +398,11 @@ def rank_observations(rows, coverage, now, config, historical_coverage):
         _independent_media(news_current, config, distinguish_language=True, newest=True).values(),
         key=row_priority, reverse=True,
     )
-    # Every current Malaysian headline, newest first, so the brief can find stories that several
-    # outlets carry (D-019). Only titles, links, outlets and times, as for other rows.
+    # Every Malaysian headline seen in the window (not only each feed's current list: Bernama lists
+    # ten items, so a morning story drops out by noon), newest first, so the brief can find stories
+    # that several outlets carry (D-019). Only titles, links, outlets and times, as for other rows.
     pool, pool_urls = [], set()
-    for item in sorted(news_current, key=lambda item: (item.article_at, item.source, item.url), reverse=True):
+    for item in sorted(news, key=lambda item: (item.article_at, item.at, item.source, item.url), reverse=True):
         if item.url in pool_urls:
             continue
         pool_urls.add(item.url)
@@ -458,7 +459,7 @@ def rank_observations(rows, coverage, now, config, historical_coverage):
         "new": new_rank[:config["new_limit"]],
         "rising": rising_rank[:config["rising_limit"]],
         "local_news": [_topic_entry(item, _first_seen([item]), config) for item in local_news[:config["local_news_limit"]]],
-        "news_pool": pool[:config.get("news_pool_limit", 120)],
+        "news_pool": pool[:config.get("news_pool_limit", 200)],
         "platforms": {source: items[:config["platform_limit"]] for source, items in sorted(social.items())},
         "charts": {source: items[:config.get("chart_limit", 10)] for source, items in sorted(charts.items())},
         "china": china[:30],

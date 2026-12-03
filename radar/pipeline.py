@@ -359,7 +359,8 @@ def prepare_news_alert(store, sources, approved, now, report_id, *, writer=None,
     stories, status = group_stories(headline_pool(report.snapshot, now), writer)
     pushed = pushed_today(store, local.date())
     fresh = [story for story in stories if story["count"] >= minimum and not already_pushed(story, pushed)][:3]
-    parts = split_parts(alert_blocks(fresh, local), label=report_id) if fresh else []
+    # No part label: an alert is one short message, and the ledger already keys it by report_id.
+    parts = split_parts(alert_blocks(fresh, local)) if fresh else []
     store.publish({key: json_bytes({
         "parts": parts, "stories": [pushed_record(story) for story in fresh], "news_status": status,
         "candidates": [{"label": story["label"], "count": story["count"],

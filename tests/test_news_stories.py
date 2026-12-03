@@ -228,3 +228,22 @@ class LiveActionTests(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertIn("news status=none", out)
         self.assertEqual([], self.sent)
+
+
+class PoolTests(unittest.TestCase):
+    def test_pool_keeps_headlines_that_left_a_feed_earlier_in_the_day(self):
+        from radar.scoring import load_scoring, rank_observations
+
+        def row(title, url, source, slot):
+            stamp = (NOW - timedelta(hours=slot)).isoformat()
+            return {"source_id": source, "kind": "news", "geo": "MY", "title": title, "url": url,
+                    "observed_at": stamp, "slot": stamp, "published_at": stamp, "language": "en"}
+
+        rows = [row("SPM paper leak betrayal", "https://bn.example/1", "bernama", 6),
+                row("Ruler files suit", "https://bn.example/2", "bernama", 0),
+                row("SPM leak suspects held", "https://mm.example/1", "malay_mail", 0)]
+        coverage = {source: {"source_id": source, "kind": "news", "geo": "MY", "status": "ok",
+                             "observed_at": NOW.isoformat()} for source in ("bernama", "malay_mail")}
+        ranking = rank_observations(rows, coverage, NOW, load_scoring(), {})
+        self.assertEqual({"https://bn.example/1", "https://bn.example/2", "https://mm.example/1"},
+                         {head["url"] for head in ranking["news_pool"]})

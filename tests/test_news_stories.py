@@ -150,6 +150,9 @@ class AlertTests(unittest.TestCase):
         text = "\n".join(_message_text(part) for part in parts)
         self.assertIn("SPM 试卷泄题（4 家在报：马新社、FMT、马来邮报、当今大马）", text)
         self.assertNotIn("森州", text)  # two outlets: not enough for an alert
+        self.assertEqual(3, text.count("） 🔗"))
+        for outlet in ("（马来邮报）", "（FMT）", "（当今大马）"):  # newest three outlets, one link each
+            self.assertIn(outlet, text)
         saved = json.loads(store.files["reports/2026/12/03/news-2026-12-03-12.json"])
         self.assertEqual(["spm 试卷泄题"], [story["key"] for story in saved["stories"]])
         self.assertEqual(parts, self.run_alert(store, []))  # rerun in the same hour: same parts

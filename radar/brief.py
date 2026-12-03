@@ -16,6 +16,7 @@ import unicodedata
 import httpx
 
 from .delivery import split_parts
+from .news import HOT_OUTLETS, group_stories, headline_pool, outlets_text, pushed_record, story_urls
 from .layout import entry_key, quote_blocks, table_block, table_header, table_row, table_width
 from .scoring import instant, trend_key
 from .sources import _wiki_exclusions, clean_url
@@ -83,6 +84,8 @@ class Brief:
     meta: dict = field(default_factory=dict)
     entries: list[dict] = field(default_factory=list)
     china_parts: list[str] = field(default_factory=list)
+    # Multi-outlet stories this brief showed, so a daytime alert does not repeat them (D-019).
+    stories: list[dict] = field(default_factory=list)
 
 
 def _clean(value, limit=200):
@@ -452,6 +455,8 @@ def _heading(now):
 
 
 def _table_view(section, row):
+    if row.get("outlets"):
+        return f"{row['outlets']}家"
     if section == "malaysia":
         volume = row.get("volume", "")
         return volume if re.fullmatch(r"[0-9,.]+[KkMmBb]?\+?", volume) else "-"
@@ -513,14 +518,14 @@ def _render_sections(items, annotations, previous_keys, sections, headings):
                 shown_title = title
             table.append(table_row(
                 number, _table_view(section, row), shown_title, metric_width=metric_width,
-                marker=previous_keys is not None and row["key"] not in previous_keys,
+                marker="📰" if row.get("outlets") else previous_keys is not None and row["key"] not in previous_keys,
                 app_name=_app_name(title)[0] if section == "apps" else None,
                 suffix=f"（{SHORT_LABELS.get(row['source_label'], row['source_label'])}）" if section == "china" else "",
             ))
             explanation = why or row.get("headline") or row.get("artist") or row.get("genre") or ""
             regions = row.get("also_searched_in") or row.get("countries") or ()
             details.append((
-                f"{headings[section].split()[0]} {number}. "
+                f"{'📰' if row.get('outlets') else headings[section].split()[0]} {number}. "
                 f"{title if section in {'music', 'apps', 'cn_music', 'cn_apps', *HOT_INDEX_SECTIONS} else label or title}"
                 + (f" · {explanation}" if explanation else "")
                 + (f"（{'、'.join(regions)}{'也在搜' if section == 'malaysia' else ''}）" if regions else ""),
@@ -589,30 +594,80 @@ def _format_china(items, now, previous_keys, annotations=None):
     return blocks, history
 
 
+def _with_stories(items, stories):
+    """Put multi-outlet stories into the Malaysia list and order the news list by outlet count.
+
+    Returns the items to render and the stories shown, for the daytime alert's repeat check.
+    """
+    if not stories:
+        return items, []
+    taken = {url for row in items["malaysia"] for url in (row.get("link"), row.get("original_url")) if url}
+    names = {trend_key(row.get("term") or row.get("title") or "") for row in items["malaysia"]}
+    hot, folded, shown = [], [], []
+    for story in stories:
+        if story_urls(story) & taken or trend_key(story["label"]) in names:
+            continue  # a Google trend row already carries this story
+        newest = story["headlines"][0]
+        if story["count"] >= HOT_OUTLETS and len(hot) < 3:
+            hot.append({
+                "id": f"s{len(hot) + 1}", "term": story["label"], "title": story["label"], "volume": "",
+                "outlets": story["count"],
+                "headline": f"{story['why']}（{outlets_text(story)}）" if story["why"] else outlets_text(story),
+                "link": clean_url(newest["url"]), "key": entry_key(story["label"]),
+            })
+            shown.append(story)
+        elif len(folded) < LIMITS["news"]:
+            text = f"{story['label']}：{story['why']}" if story["why"] else story["label"]
+            folded.append({"id": f"sn{len(folded) + 1}", "title": text, "publisher": f"{story['count']} 家在报",
+                           "link": clean_url(newest["url"])})
+            shown.append(story)
+    covered = set().union(*(story_urls(story) for story in shown)) if shown else set()
+    rest = [row for row in items["news"] if row.get("link") not in covered]
+    rendered = dict(items)
+    rendered["malaysia"] = hot + items["malaysia"]
+    rendered["news"] = folded + rest
+    return rendered, shown
+
+
+def _stories(snapshot, now, writer):
+    pool = headline_pool(snapshot, now)
+    if not pool:
+        return [], "no_headlines"
+    return group_stories(pool, writer)
+
+
 def build_brief(snapshot, now, report_id, writer=None, *, previous_keys=None, token_notice=None, gold_block=None):
     """Build a Telegram brief from source rows and optional validated annotations."""
     items = collect_items(snapshot)
     meta = {"prompt_version": PROMPT_VERSION, "mode": "plain", "status": "no_writer", "model": None}
+    text = None
     if writer is not None:
         try:
             text, status, model = writer.write(SYSTEM_PROMPT, _prompt_payload(items, now))
             meta.update(status=status, model=model)
-            if text is not None:
-                annotations, ideas = _model_json(text, items)
-                blocks, entries = _format_brief(
-                    items, snapshot, now, previous_keys, token_notice, annotations, ideas, gold_block,
-                )
-                china, china_entries = _format_china(items, now, previous_keys, annotations)
-                parts = split_parts(blocks, label=report_id)
-                china_parts = split_parts(china, label=f"{report_id}-china") if china else []
-                meta.update(mode="ai", status="ok")
-                return Brief(parts, meta, entries + china_entries, china_parts)
+        except Exception:
+            text, meta["status"] = None, "invalid_output"
+    # A separate small call groups headlines; its failure leaves the brief as it was (D-019).
+    stories, meta["news_status"] = _stories(snapshot, now, writer)
+    main_items, shown_stories = _with_stories(items, stories)
+    records = [pushed_record(story) for story in shown_stories]
+    if text is not None:
+        try:
+            annotations, ideas = _model_json(text, items)
+            blocks, entries = _format_brief(
+                main_items, snapshot, now, previous_keys, token_notice, annotations, ideas, gold_block,
+            )
+            china, china_entries = _format_china(items, now, previous_keys, annotations)
+            parts = split_parts(blocks, label=report_id)
+            china_parts = split_parts(china, label=f"{report_id}-china") if china else []
+            meta.update(mode="ai", status="ok")
+            return Brief(parts, meta, entries + china_entries, china_parts, records)
         except Exception:
             meta["status"] = "invalid_output"
-    blocks, entries = _format_brief(items, snapshot, now, previous_keys, token_notice, gold_block=gold_block)
+    blocks, entries = _format_brief(main_items, snapshot, now, previous_keys, token_notice, gold_block=gold_block)
     china, china_entries = _format_china(items, now, previous_keys)
     china_parts = split_parts(china, label=f"{report_id}-china") if china else []
-    return Brief(split_parts(blocks, label=report_id), meta, entries + china_entries, china_parts)
+    return Brief(split_parts(blocks, label=report_id), meta, entries + china_entries, china_parts, records)
 
 
 TRANSIENT = {"http_429", "http_500", "http_502", "http_503", "http_504"}
@@ -624,7 +679,7 @@ class UnavailableWriter:
     def __init__(self, reason):
         self.reason = reason
 
-    def write(self, system, prompt):
+    def write(self, system, prompt, schema=None):
         return None, self.reason, None
 
 
@@ -673,13 +728,13 @@ class GeminiWriter:
         ordered = sorted(stable or names, key=lambda name: ("lite" not in name, [-ord(c) for c in name]))
         return ordered[:3]
 
-    def _generate(self, client, model, system, prompt):
+    def _generate(self, client, model, system, prompt, schema=None):
         body = {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
                 "temperature": 0.2, "maxOutputTokens": 8192,
-                "responseMimeType": "application/json", "responseSchema": RESPONSE_SCHEMA,
+                "responseMimeType": "application/json", "responseSchema": schema or RESPONSE_SCHEMA,
             },
         }
         response = client.post(f"{GEMINI_BASE}/models/{model}:generateContent", json=body, headers=self._headers())
@@ -693,15 +748,15 @@ class GeminiWriter:
             return None, "invalid_response"
         return (text, "ok") if text.strip() else (None, "empty_output")
 
-    def write(self, system, prompt):
+    def write(self, system, prompt, schema=None):
         """One more pass after a short wait when every model was busy (a live preview saw 503)."""
-        text, status, model = self._write_once(system, prompt)
+        text, status, model = self._write_once(system, prompt, schema)
         if text is None and self._retry_delay and (status in TRANSIENT or status.startswith("network_")):
             self._sleep(self._retry_delay)
-            text, status, model = self._write_once(system, prompt)
+            text, status, model = self._write_once(system, prompt, schema)
         return text, status, model
 
-    def _write_once(self, system, prompt):
+    def _write_once(self, system, prompt, schema=None):
         """Try each model in turn; a timeout or error on one falls through to the next."""
         status, last, tried, missing = "no_model", None, [], False
         try:
@@ -713,7 +768,7 @@ class GeminiWriter:
                         continue
                     tried.append(model)
                     try:
-                        text, status = self._generate(client, model, system, prompt)
+                        text, status = self._generate(client, model, system, prompt, schema)
                     except httpx.HTTPError as error:
                         text, status = None, f"network_{type(error).__name__}"[:48]
                     last = model

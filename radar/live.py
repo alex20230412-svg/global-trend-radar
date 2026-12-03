@@ -12,8 +12,8 @@ from .delivery import DeliveryError, TelegramClient, reconcile_delivery, send_pa
 from .diagnostics import diagnostic
 from .expiry import token_expiry_notice
 from .pipeline import (
-    MYT, china_parts, collect_slot, deliver, delivery_callbacks, hour, instant, prepare_report,
-    utc_now,
+    MYT, NEWS_ALERT_ID, china_parts, collect_slot, deliver, delivery_callbacks, hour, instant, news_alert_key,
+    prepare_news_alert, prepare_report, utc_now,
 )
 from .sources import load_sources
 from .storage import CODE_REPO, PrivateGitStore, PublicationError, StorageError, github_object, json_bytes, read_json
@@ -23,7 +23,8 @@ from .gold import fetch_my_gold, load_gold_config
 from .weekly_v2 import prepare_weekly_pair, weekly_china_id
 
 
-REPORT_ID = re.compile(r"(?:(?:daily|smoke|preview-\d{4})-\d{4}-\d{2}-\d{2}|alert-\d{8}T\d{2})\Z")
+REPORT_ID = re.compile(
+    r"(?:(?:daily|smoke|preview-\d{4})-\d{4}-\d{2}-\d{2}|alert-\d{8}T\d{2}|news-\d{4}-\d{2}-\d{2}-\d{2})\Z")
 DELIVERED = {"SENT", "CONFIRMED"}
 # GitHub can drop scheduled runs (none started for four hours after stage C was switched on).
 # The backups are safe: a report ID that was already delivered is not sent again.
@@ -165,6 +166,8 @@ def _collection(store, sources, approved, env, execution, created, now):
 def _frozen_payload(store, report_id, approved):
     if report_id.startswith("alert-"):
         path = f"reports/alerts/{report_id}.json"
+    elif NEWS_ALERT_ID.fullmatch(report_id):
+        path = news_alert_key(report_id)
     elif WEEKLY_REPORT_ID.fullmatch(report_id) or weekly_china_id(report_id):
         path = weekly_archive_key(report_id)
     else:
@@ -306,6 +309,15 @@ def _report(store, sources, approved, env, execution, created, now, schedule_fro
         report_id = weekly_key(day) if action == "weekly" else f"weekly-preview-{local:%H%M}-{day.isoformat()}"
         parts, _ = prepare_weekly_pair(store, day, report_id, writer=_writer(env),
                                        token_notice=_token_notice(env, now), cutoff=local)
+    elif action == "news-alert":
+        # Daytime alert (D-019), started by the Owner-approved 12:40 / 18:40 task after a collection.
+        local = now.astimezone(MYT)
+        report_id = f"news-{local.date().isoformat()}-{local:%H}"
+        parts = prepare_news_alert(store, sources, approved, now, report_id, writer=_writer(env))
+        if not parts:
+            _audit(store, execution, outcome="no_new_story", started_at=now.isoformat(), report_id=report_id)
+            print("news status=none")
+            return 0
     elif action == "preview":
         # A fresh, separately numbered brief for the Owner to check the format at any time.
         local = now.astimezone(MYT)
@@ -364,7 +376,9 @@ def _report(store, sources, approved, env, execution, created, now, schedule_fro
             print(f"weekly china delivery={china_status}")
             if china_status not in DELIVERED:
                 return 1
-    if not report_id.startswith(("alert-", "weekly-")):
+    if report_id.startswith("news-"):
+        print(f"news status=sent parts={len(parts)}")
+    elif not report_id.startswith(("alert-", "weekly-")):
         _send_china_message(store, report_id, status, telegram)
         _send_youtube_supplement(store, execution, report_id, status, telegram, env.get("YOUTUBE_API_KEY", ""))
     return int(status not in DELIVERED)

@@ -219,7 +219,9 @@ class BriefTests(unittest.TestCase):
         plain = _message_text(build_brief(snapshot, NOW, "smoke-2026-11-27", writer).parts[0])
         self.assertIn("前总检察长诉讼", plain)
         self.assertNotIn("190万", plain)
-        self.assertIn("Synthetic suit withdrawn", plain)
+        # Owner 2026-12-03: an untranslated headline is not shown as the reason (the 🔗 still opens it).
+        self.assertNotIn("Synthetic suit withdrawn", plain)
+        self.assertIn("🔥 1. 前总检察长诉讼 🔗", plain)
         self.assertIn("气象局发布雷暴预警，到", plain)
         self.assertNotIn("。，", plain)
 

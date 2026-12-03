@@ -381,8 +381,48 @@ def sanitize(text):
     return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
 
 
+CN_DIGITS = {"〇": 0, "零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+CN_UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10_000, "亿": 100_000_000}
+
+
+def _cn_number(token):
+    """两 → 2, 二十三 → 23, 二〇二六 → 2026; anything else stays as written."""
+    if not token or token[0] not in CN_DIGITS and token[0] not in CN_UNITS:
+        return token
+    if all(char in CN_DIGITS for char in token):
+        return str(int("".join(str(CN_DIGITS[char]) for char in token)))
+    total = section = 0
+    digit = None
+    for char in token:
+        if char in CN_DIGITS:
+            digit = CN_DIGITS[char]
+        elif char in {"万", "亿"}:
+            total += (section + (digit or 0)) * CN_UNITS[char]
+            section, digit = 0, None
+        else:
+            section += (1 if digit is None else digit) * CN_UNITS[char]
+            digit = None
+    return str(total + section + (digit or 0))
+
+
+# Small number words in English and Malay headlines, so "Three men" allows a translation's 三名.
+WORD_NUMBERS = {word: str(value) for value, words in enumerate((
+    (), ("one", "satu"), ("two", "dua"), ("three", "tiga"), ("four", "empat"), ("five", "lima"),
+    ("six", "enam"), ("seven", "tujuh"), ("eight", "lapan"), ("nine", "sembilan"), ("ten", "sepuluh"),
+    ("eleven",), ("twelve",),
+)) for word in words}
+WORD_PATTERN = re.compile(r"\b(" + "|".join(WORD_NUMBERS) + r")\b", re.IGNORECASE)
+
+
 def numbers(text):
-    return set(NUMBERS.findall(unicodedata.normalize("NFKC", text)))
+    """Numbers a text states; numerals and small number words count as their value (两名 = 2 = two)."""
+    text = unicodedata.normalize("NFKC", text)
+    found = {_cn_number(token) for token in NUMBERS.findall(text)}
+    return found | {WORD_NUMBERS[word.casefold()] for word in WORD_PATTERN.findall(text)}
+
+
+def _has_chinese(text):
+    return any("\u4e00" <= char <= "\u9fff" for char in text or "")
 
 
 def _reference(row):
@@ -522,7 +562,10 @@ def _render_sections(items, annotations, previous_keys, sections, headings):
                 app_name=_app_name(title)[0] if section == "apps" else None,
                 suffix=f"（{SHORT_LABELS.get(row['source_label'], row['source_label'])}）" if section == "china" else "",
             ))
-            explanation = why or row.get("headline") or row.get("artist") or row.get("genre") or ""
+            fallback = row.get("headline") or ""
+            if annotations is not None and section in {"malaysia", "other"} and not _has_chinese(fallback):
+                fallback = ""  # an untranslated headline is not shown as the reason; 🔗 still opens it
+            explanation = why or fallback or row.get("artist") or row.get("genre") or ""
             regions = row.get("also_searched_in") or row.get("countries") or ()
             details.append((
                 f"{'📰' if row.get('outlets') else headings[section].split()[0]} {number}. "

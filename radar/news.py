@@ -8,6 +8,7 @@ from datetime import timedelta
 from html import escape
 import json
 
+from .layout import quote_blocks
 from .scoring import instant, trend_key
 
 # Display names; Malaysiakini English and Chinese count as one publisher.
@@ -21,7 +22,12 @@ NEWS_SCHEMA = {
     "properties": {"stories": {"type": "ARRAY", "items": {
         "type": "OBJECT",
         "properties": {"ids": {"type": "ARRAY", "items": {"type": "STRING"}},
-                       "label": {"type": "STRING"}, "why": {"type": "STRING"}},
+                       "label": {"type": "STRING"}, "why": {"type": "STRING"},
+                       "titles": {"type": "ARRAY", "items": {
+                           "type": "OBJECT",
+                           "properties": {"id": {"type": "STRING"}, "zh": {"type": "STRING"}},
+                           "required": ["id", "zh"],
+                       }}},
         "required": ["ids", "label", "why"],
     }}},
     "required": ["stories"],
@@ -31,7 +37,8 @@ NEWS_SYSTEM = """你会收到马来西亚几家媒体最近的新闻标题（英
 只是同一大主题（例如都和教育有关）但不是同一事件的，不要合并。每条标题最多属于一组。
 每组至少要有两个不同的 outlet，最多 8 组，报道的 outlet 越多排越前。
 label：中文事件名，不超过 12 个字。why：一句中文说明发生了什么，不超过 40 个字。
-label 和 why 只能根据这些标题，不能加入标题里没有的数字、人名或细节。只输出 JSON。"""
+titles：组内每条标题的简短中文翻译，用 id 对应，忠实原意，不加内容；原本是中文的照抄。
+label、why 和 titles 只能根据这些标题，不能加入标题里没有的数字、人名或细节。只输出 JSON。"""
 
 
 def headline_pool(snapshot, now, hours=POOL_HOURS):
@@ -90,12 +97,20 @@ def group_stories(pool, writer, *, minimum=2, limit=MAX_STORIES):
         if numbers(why) - numbers(reference):
             why = ""
         used.update(ids)
-        heads.sort(key=lambda row: row["published_at"], reverse=True)
+        chinese = {}
+        for item in story.get("titles") if isinstance(story.get("titles"), list) else []:
+            if not isinstance(item, dict) or item.get("id") not in ids or not isinstance(item.get("zh"), str):
+                continue
+            zh = sanitize(item["zh"])[:80]
+            if zh and not numbers(zh) - numbers(rows[item["id"]]["title"]):
+                chinese.setdefault(item["id"], zh)
+        heads = sorted(((ident, rows[ident]) for ident in ids), key=lambda pair: pair[1]["published_at"],
+                       reverse=True)
         stories.append({
             "label": label, "why": why, "count": len(publishers),
             "outlets": [OUTLETS.get(name, name) for name in publishers],
-            "headlines": [{key: row.get(key) for key in ("title", "url", "publisher", "published_at")}
-                          for row in heads],
+            "headlines": [{**{key: row.get(key) for key in ("title", "url", "publisher", "published_at")},
+                           "zh": chinese.get(ident, "")} for ident, row in heads],
         })
     stories.sort(key=lambda story: story["headlines"][0]["published_at"], reverse=True)
     stories.sort(key=lambda story: -story["count"])  # stable: most outlets first, then newest
@@ -121,24 +136,27 @@ def pushed_record(story):
             "urls": sorted(story_urls(story))}
 
 
+def _links(story, limit=3):
+    """One headline per outlet first, so the alert shows who is reporting."""
+    first = {}
+    for link in story["headlines"]:
+        first.setdefault(link["publisher"], link)
+    rest = [link for link in story["headlines"] if link not in first.values()]
+    return (list(first.values()) + rest)[:limit]
+
+
 def alert_blocks(stories, local):
-    """Telegram blocks for a daytime alert: what happened, who reports it, and the links."""
+    """Telegram blocks for a daytime alert, in the daily's style: Chinese first, links folded."""
     title = f"📰 多家媒体在报 · {local.month}/{local.day} {local:%H:%M}"
     blocks = [(f"<b>{escape(title)}</b>", title)]
     for story in stories:
-        head = f"{story['label']}（{outlets_text(story)}）"
-        lines = [story["why"]] if story["why"] else []
-        # One link per outlet first, so the alert shows who is reporting rather than one feed's updates.
-        first = {}
-        for link in story["headlines"]:
-            first.setdefault(link["publisher"], link)
-        links = (list(first.values()) + [link for link in story["headlines"] if link not in first.values()])[:3]
-        html = f"<b>{escape(head)}</b>" + "".join(f"\n{escape(line)}" for line in lines) + "".join(
-            f"\n• {escape(link['title'][:90])}（{escape(OUTLETS.get(link['publisher'], link['publisher']))}）"
-            f" <a href=\"{escape(link['url'], quote=True)}\">🔗</a>" for link in links)
-        text = head + "".join(f"\n{line}" for line in lines) + "".join(
-            f"\n• {link['title'][:90]}（{OUTLETS.get(link['publisher'], link['publisher'])}） 🔗" for link in links)
-        blocks.append((html, text))
-    note = "由 AI 把同一事件的标题归在一起，家数由程序按原标题计算；点 🔗 看原文"
+        head = f"{story['label']}（{story['count']} 家）"
+        lines = ([story["why"]] if story["why"] else []) + [" · ".join(story["outlets"])]
+        blocks.append((f"<b>{escape(head)}</b>" + "".join(f"\n{escape(line)}" for line in lines),
+                       head + "".join(f"\n{line}" for line in lines)))
+        rows = [(f"{link.get('zh') or link['title']}（{OUTLETS.get(link['publisher'], link['publisher'])}）",
+                 link["url"]) for link in _links(story)]
+        blocks.extend(quote_blocks("相关报道（点开看）", rows))
+    note = "AI 归类和翻译，可能有误"
     blocks.append((escape(note), note))
     return blocks

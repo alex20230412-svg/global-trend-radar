@@ -128,7 +128,11 @@ def alert_blocks(stories, local):
     for story in stories:
         head = f"{story['label']}（{outlets_text(story)}）"
         lines = [story["why"]] if story["why"] else []
-        links = story["headlines"][:3]
+        # One link per outlet first, so the alert shows who is reporting rather than one feed's updates.
+        first = {}
+        for link in story["headlines"]:
+            first.setdefault(link["publisher"], link)
+        links = (list(first.values()) + [link for link in story["headlines"] if link not in first.values()])[:3]
         html = f"<b>{escape(head)}</b>" + "".join(f"\n{escape(line)}" for line in lines) + "".join(
             f"\n• {escape(link['title'][:90])}（{escape(OUTLETS.get(link['publisher'], link['publisher']))}）"
             f" <a href=\"{escape(link['url'], quote=True)}\">🔗</a>" for link in links)

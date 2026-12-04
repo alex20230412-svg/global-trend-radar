@@ -203,7 +203,8 @@ class IsolationTests(unittest.TestCase):
                                  {"workflow_dispatch", "pull_request"})
                 job = next(iter(spec["jobs"].values()))
                 self.assertEqual(job["runs-on"], "ubuntu-24.04")
-                self.assertEqual(job["timeout-minutes"], "8")
+                # report: 12 minutes since D-019 (a busy Gemini gets one more try for news grouping)
+                self.assertEqual(job["timeout-minutes"], "12" if name == "report" else "8")
                 self.assertEqual(job["steps"][0]["with"]["persist-credentials"], "false")
                 for step in job["steps"][:2]:
                     self.assertRegex(step["uses"], r"^actions/[-a-z]+@[0-9a-f]{40}$")

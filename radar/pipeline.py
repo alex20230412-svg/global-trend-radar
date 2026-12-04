@@ -10,7 +10,7 @@ from .brief import build_brief
 from .delivery import send_parts, split_parts
 from .diagnostics import diagnostic
 from .gold import my_gold_block
-from .news import ALERT_OUTLETS, alert_blocks, already_pushed, group_stories, headline_pool, pushed_record
+from .news import ALERT_OUTLETS, HOT_OUTLETS, alert_blocks, already_pushed, group_stories, headline_pool, pushed_record
 from .history import previous_brief_keys
 from .report import build_report
 from .scoring import trend_key
@@ -358,6 +358,11 @@ def prepare_news_alert(store, sources, approved, now, report_id, *, writer=None,
     local = now.astimezone(MYT)
     stories, status = group_stories(headline_pool(report.snapshot, now), writer)
     pushed = pushed_today(store, local.date())
+    # If the morning brief could not group headlines (Gemini busy), the alert also carries the
+    # three-outlet stories the brief would have shown, so they are not lost for the day.
+    daily = read_json(store, f"reports/{local:%Y/%m/%d}/daily-{local.date().isoformat()}.json") or {}
+    if daily and (daily.get("brief") or {}).get("news_status") != "ok":
+        minimum = min(minimum, HOT_OUTLETS)
     fresh = [story for story in stories if story["count"] >= minimum and not already_pushed(story, pushed)][:3]
     # No part label: an alert is one short message, and the ledger already keys it by report_id.
     parts = split_parts(alert_blocks(fresh, local)) if fresh else []

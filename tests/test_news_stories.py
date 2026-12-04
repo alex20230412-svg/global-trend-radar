@@ -278,3 +278,49 @@ class TranslationTests(unittest.TestCase):
         self.assertLessEqual(numbers("两名女子在联邦大道车祸中丧命"), numbers("2 wanita maut kemalangan"))
         self.assertLessEqual(numbers("警方逮捕三人"), numbers("Three men arrested"))
         self.assertFalse(numbers("警方逮捕五人") <= numbers("Three men arrested"))
+
+
+class BusyModelTests(unittest.TestCase):
+    def test_one_patient_retry_when_gemini_is_busy(self):
+        pool = headline_pool({"news_pool": POOL}, NOW)
+        answers = [(None, "http_503", "a"), (json.dumps({"stories": [SPM]}), "ok", "b")]
+        waits = []
+
+        class Busy:
+            def write(self, system, prompt, schema=None):
+                return answers.pop(0)
+
+        stories, status = group_stories(pool, Busy(), sleep=waits.append)
+        self.assertEqual(("ok", [45]), (status, waits))
+        self.assertEqual("SPM 试卷泄题", stories[0]["label"])
+
+        class Down:
+            def write(self, system, prompt, schema=None):
+                return None, "http_503", "a"
+
+        self.assertEqual(([], "http_503_retried"), group_stories(pool, Down(), sleep=lambda _: None))
+        self.assertEqual(([], "http_401"), group_stories(pool, type("Key", (), {
+            "write": lambda self, *a, **k: (None, "http_401", "a")})(), sleep=self.fail))
+
+    def test_pool_keeps_the_newest_forty_per_outlet(self):
+        many = [head(f"FMT story {n}", f"https://fmt.example/{n}", "free malaysia today", "fmt", hours=n / 10)
+                for n in range(60)]
+        pool = headline_pool({"news_pool": many}, NOW)
+        self.assertEqual(40, len(pool))
+        self.assertEqual("https://fmt.example/0", pool[0]["url"])
+
+    def test_missed_morning_grouping_lowers_the_alert_bar_to_three(self):
+        store = MemoryStore()
+        store.files["reports/2026/12/03/daily-2026-12-03.json"] = json_bytes(
+            {"brief": {"news_status": "http_503"}, "news_stories": []})
+        three = {"ids": ["h1", "h2", "h6"], "label": "三家报道的事", "why": ""}
+        with patch.object(pipeline, "_build_from_store", return_value=(FakeReport(), [{"source_id": "fmt"}], {})):
+            parts = pipeline.prepare_news_alert(store, [], {"fmt"}, NOW, "news-2026-12-03-12",
+                                                writer=FakeWriter([three]))
+        self.assertIn("三家报道的事（3 家）", "\n".join(_message_text(part) for part in parts))
+        store = MemoryStore()
+        store.files["reports/2026/12/03/daily-2026-12-03.json"] = json_bytes(
+            {"brief": {"news_status": "ok"}, "news_stories": []})
+        with patch.object(pipeline, "_build_from_store", return_value=(FakeReport(), [{"source_id": "fmt"}], {})):
+            self.assertEqual([], pipeline.prepare_news_alert(store, [], {"fmt"}, NOW, "news-2026-12-03-12",
+                                                             writer=FakeWriter([three])))

@@ -7,6 +7,7 @@ headlines do not contain, so the AI cannot invent a story or inflate its coverag
 from datetime import timedelta
 from html import escape
 import json
+import time
 
 from .layout import quote_blocks
 from .scoring import instant, trend_key
@@ -16,6 +17,9 @@ OUTLETS = {"malaysiakini": "当今大马", "malay mail": "马来邮报", "free m
 HOT_OUTLETS = 3      # shown as 📰 rows in 🔥 马来西亚热搜
 ALERT_OUTLETS = 4    # daytime alert
 POOL_HOURS = 24
+PER_OUTLET = 40      # newest headlines kept per outlet: a shorter prompt is answered more often
+RETRY_DELAY = 45     # one more try when Gemini is busy (12/4 08:40: both models answered 503)
+TRANSIENT = ("http_429", "http_500", "http_502", "http_503", "http_504", "network_")
 MAX_STORIES = 8
 NEWS_SCHEMA = {
     "type": "OBJECT",
@@ -44,18 +48,21 @@ label、why 和 titles 只能根据这些标题，不能加入标题里没有的
 def headline_pool(snapshot, now, hours=POOL_HOURS):
     """The snapshot's current Malaysian headlines published in the last day."""
     since = instant(now) - timedelta(hours=hours)
-    pool = []
+    pool, per_outlet = [], {}
     for row in snapshot.get("news_pool") or []:
         try:
             when = instant(row["published_at"])
         except (KeyError, TypeError, ValueError):
             continue
-        if when is not None and since <= when and row.get("title") and row.get("url") and row.get("publisher"):
+        if when is None or when < since or not (row.get("title") and row.get("url") and row.get("publisher")):
+            continue
+        per_outlet[row["publisher"]] = per_outlet.get(row["publisher"], 0) + 1
+        if per_outlet[row["publisher"]] <= PER_OUTLET:  # the pool is newest first
             pool.append(row)
     return pool
 
 
-def group_stories(pool, writer, *, minimum=2, limit=MAX_STORIES):
+def group_stories(pool, writer, *, minimum=2, limit=MAX_STORIES, sleep=time.sleep, retry_delay=RETRY_DELAY):
     """Return (stories, status). Never raises; a failure means no stories, never a guessed one."""
     from .brief import numbers, sanitize
 
@@ -66,8 +73,13 @@ def group_stories(pool, writer, *, minimum=2, limit=MAX_STORIES):
     rows = {f"h{number}": row for number, row in enumerate(pool, 1)}
     data = [{"id": ident, "outlet": OUTLETS.get(row["publisher"], row["publisher"]),
              "title": str(row["title"])[:200]} for ident, row in rows.items()]
+    prompt = json.dumps(data, ensure_ascii=False)
     try:
-        text, status, _ = writer.write(NEWS_SYSTEM, json.dumps(data, ensure_ascii=False), schema=NEWS_SCHEMA)
+        text, status, _ = writer.write(NEWS_SYSTEM, prompt, schema=NEWS_SCHEMA)
+        if text is None and retry_delay and str(status).startswith(TRANSIENT):
+            sleep(retry_delay)
+            text, status, _ = writer.write(NEWS_SYSTEM, prompt, schema=NEWS_SCHEMA)
+            status = f"{status}_retried" if text is None else status
     except Exception as error:
         return [], f"error_{type(error).__name__}"[:48]
     if text is None:

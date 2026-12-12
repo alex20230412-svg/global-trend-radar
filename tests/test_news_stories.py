@@ -144,7 +144,7 @@ class AlertTests(unittest.TestCase):
                           return_value=(FakeReport(), [{"source_id": "fmt"}], {})):
             return pipeline.prepare_news_alert(store, [], {"fmt"}, NOW, report_id, writer=FakeWriter(stories))
 
-    def test_alert_needs_four_outlets_and_is_frozen(self):
+    def test_alert_rejects_two_outlets_and_is_frozen(self):
         store = MemoryStore()
         parts = self.run_alert(store, [SPM, RULER])
         text = "\n".join(_message_text(part) for part in parts)
@@ -309,7 +309,7 @@ class BusyModelTests(unittest.TestCase):
         self.assertEqual(40, len(pool))
         self.assertEqual("https://fmt.example/0", pool[0]["url"])
 
-    def test_missed_morning_grouping_lowers_the_alert_bar_to_three(self):
+    def test_three_outlets_alert_regardless_of_morning_grouping(self):
         store = MemoryStore()
         store.files["reports/2026/12/03/daily-2026-12-03.json"] = json_bytes(
             {"brief": {"news_status": "http_503"}, "news_stories": []})
@@ -322,5 +322,32 @@ class BusyModelTests(unittest.TestCase):
         store.files["reports/2026/12/03/daily-2026-12-03.json"] = json_bytes(
             {"brief": {"news_status": "ok"}, "news_stories": []})
         with patch.object(pipeline, "_build_from_store", return_value=(FakeReport(), [{"source_id": "fmt"}], {})):
-            self.assertEqual([], pipeline.prepare_news_alert(store, [], {"fmt"}, NOW, "news-2026-12-03-12",
-                                                             writer=FakeWriter([three])))
+            parts = pipeline.prepare_news_alert(store, [], {"fmt"}, NOW, "news-2026-12-03-12",
+                                                writer=FakeWriter([three]))
+        self.assertIn("三家报道的事（3 家）", "\n".join(_message_text(part) for part in parts))
+
+
+class BalancedPoolTests(unittest.TestCase):
+    def test_high_volume_feed_does_not_evict_older_other_publishers(self):
+        from radar.scoring import load_scoring, rank_observations
+        def row(source, index, age):
+            stamp = (NOW - timedelta(minutes=age)).isoformat()
+            return {"source_id": source, "kind": "news", "geo": "MY", "title": f"synthetic {source} {index}",
+                    "url": f"https://example.org/{source}/{index}", "observed_at": stamp,
+                    "slot": stamp, "published_at": stamp, "language": "en"}
+        rows = [row("fmt", i, i) for i in range(240)]
+        rows += [row("bernama", i, 300+i) for i in range(30)]
+        rows += [row("malay_mail", i, 400+i) for i in range(30)]
+        rows += [row("malaysiakini", i, 500+i) for i in range(30)]
+        rows += [row("malaysiakini_zh", i, 600+i) for i in range(30)]
+        coverage = {source: {"source_id": source, "kind": "news", "geo": "MY", "status": "ok",
+                             "observed_at": NOW.isoformat()} for source in
+                    ("fmt", "bernama", "malay_mail", "malaysiakini", "malaysiakini_zh")}
+        pool = rank_observations(rows, coverage, NOW, load_scoring(), {})["news_pool"]
+        from collections import Counter
+        self.assertEqual({"free malaysia today":40, "bernama":30, "malay mail":30, "malaysiakini":40},
+                         dict(Counter(r["publisher"] for r in pool)))
+        config = {**load_scoring(), "news_pool_limit": 8}
+        small = rank_observations(rows, coverage, NOW, config, {})["news_pool"]
+        self.assertEqual({2}, set(Counter(r["publisher"] for r in small).values()))
+        self.assertEqual(8, len(small))

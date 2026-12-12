@@ -10,14 +10,14 @@ import json
 import time
 
 from .layout import quote_blocks
-from .scoring import instant, trend_key
+from .scoring import NEWS_PER_OUTLET, instant, trend_key
 
 # Display names; Malaysiakini English and Chinese count as one publisher.
 OUTLETS = {"malaysiakini": "当今大马", "malay mail": "马来邮报", "free malaysia today": "FMT", "bernama": "马新社"}
 HOT_OUTLETS = 3      # shown as 📰 rows in 🔥 马来西亚热搜
-ALERT_OUTLETS = 4    # daytime alert
+ALERT_OUTLETS = 3    # daytime alert, Owner 2026-12-12
 POOL_HOURS = 24
-PER_OUTLET = 40      # newest headlines kept per outlet: a shorter prompt is answered more often
+PER_OUTLET = NEWS_PER_OUTLET  # same cap as the upstream balanced snapshot
 RETRY_DELAY = 45     # one more try when Gemini is busy (12/4 08:40: both models answered 503)
 TRANSIENT = ("http_429", "http_500", "http_502", "http_503", "http_504", "network_")
 MAX_STORIES = 8

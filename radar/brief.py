@@ -23,7 +23,7 @@ from .sources import _wiki_exclusions, clean_url
 
 
 MYT = timezone(timedelta(hours=8), "MYT")
-PROMPT_VERSION = "brief-v5.4"
+PROMPT_VERSION = "brief-v5.5"
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
 # Flash follows the format and the no-invention rule better than Flash-Lite (first live run).
 GEMINI_MODELS = ("gemini-flash-latest", "gemini-flash-lite-latest")
@@ -53,7 +53,7 @@ items 的每行包含原样 id、label、why。label 是 8 个中文字以内的
 优先保留马来西亚热搜，依照输入顺序。中国热议从候选选至多 8 条，维基从前 30 条选至多 5 条，排除色情或成人内容。
 malaysia、other、china 的 label 必须是中文，概括发生了什么事；即使搜索词是英文、马来文或人名也要这样写，例如搜索词是人名时，写成「前部长撤回诉讼」「乐队吉他手逝世」这类事件描述，而不是照抄名字。可以用通行的中文译名，不要自创音译。
 wiki 的 label 可以保留条目原名。歌曲名由程序显示原文。App（apps 和 cn_apps）的 label 写 2 到 5 个字的用途（例如 网购、电子钱包、直播带货），why 用一句话说明用途。不要重复同一人物、事件或作品。
-只能依据输入的标题和上下文，不得加入条目里没有的事实。禁止编造数字、年龄、日期、人名。不知道原因就写「原因不明」。
+没有可匹配的关联标题时，不要推测搜索词的背景或把它当成商业线索。只能依据输入的标题和上下文，不得加入条目里没有的事实。禁止编造数字、年龄、日期、人名。不知道原因就写「原因不明」。
 不用写栏目、地区名单、搜索量、排名、链接或 Markdown，程序会补上。
 ideas 最多 3 条，每条写成一个可以尝试的生意或服务：卖什么、做什么、给谁，并说明依据。不能只复述新闻或天气。
 每条包含 text 和支持该推测的已有 ids。用保守语气，推测须有材料支持。"""
@@ -156,7 +156,7 @@ ARCHIVE_SECTIONS = {"other": "global"}
 SHORT_LABELS = {"中新网": "中新"}
 # Up to 12 characters; the table cuts anything past its width, the details show it in full.
 LABEL_MAX_WIDTH = 24
-HIDDEN_KEYS = {"link", "original_url", "also_searched_in", "countries", "volume", "views", "key"}
+HIDDEN_KEYS = {"link", "original_url", "also_searched_in", "countries", "volume", "views", "key", "query_only", "trends_query"}
 
 
 WEATHER_ZH = (
@@ -226,19 +226,45 @@ def _numbered(rows, prefix):
     return [dict(row, id=f"{prefix}{number}") for number, row in enumerate(rows, 1)]
 
 
+# Keep a source-owned query when the feed's suggested headline is not clearly about it.
+# This is deliberately a conservative text check, not proof of what drove the searches.
+_TREND_QUERY_NAMES = {"polis": "警察"}
+_TREND_WORDS = re.compile(r"[^\W_]+", re.UNICODE)
+
+
+def _related_headline_matches(term, headline):
+    query = trend_key(term)
+    candidate = trend_key(headline)
+    if re.fullmatch(r"[\u4e00-\u9fff]{3,}", query):
+        return query in candidate
+    words = {word for word in _TREND_WORDS.findall(query) if len(word) >= 2}
+    return len(words) >= 2 and words <= set(_TREND_WORDS.findall(candidate))
+
+
+def _trend_query_display(title):
+    translated = _TREND_QUERY_NAMES.get(trend_key(title))
+    return f"{translated}（{title}）" if translated else title
+
+
 def _topics(entries, region_key, exclude=None):
     rows, sports = [], []
     for entry in entries:
         title = _clean(entry.get("title"), 100)
         if not title:
             continue
-        headline, publisher, _url = _context(entry)
+        headline, publisher, related_url = _context(entry)
+        original = clean_url(entry.get("url"))
+        is_trends = bool(original and original.startswith("https://trends.google.com/trends/explore?"))
+        query_only = is_trends and not (related_url and _related_headline_matches(title, headline))
+        if query_only:
+            headline = publisher = ""
+        link = original if query_only else related_url or original
         row = {
             "term": title, "headline": headline, "publisher": publisher,
-            region_key: _countries(entry.get("geos"), exclude=exclude), "link": _link(entry),
-            "original_url": clean_url(entry.get("url")),
+            region_key: _countries(entry.get("geos"), exclude=exclude), "link": link,
+            "original_url": original, "trends_query": is_trends, "query_only": query_only,
             "volume": _clean(entry.get("volume_raw"), 12) if exclude == "MY" else "",
-            "key": entry_key(entry.get("title"), _link(entry)),
+            "key": entry_key(entry.get("title"), link),
         }
         (sports if _is_sport(entry) else rows).append(row)
     if sports:
@@ -461,7 +487,7 @@ def _model_json(text, items):
 
 
 def _ideas(proposals, rows):
-    usable = {row["id"]: row for row in rows}
+    usable = {row["id"]: row for row in rows if not row.get("query_only")}
     lines = []
     for proposal in proposals:
         if not isinstance(proposal, dict):
@@ -541,10 +567,13 @@ def _render_sections(items, annotations, previous_keys, sections, headings):
         for number, row in enumerate(rows, 1):
             title = row.get("term") or row["title"]
             label, why = (annotations or {}).get(row["id"], ("", ""))
+            if row.get("query_only"):
+                label = why = ""
+            query_title = _trend_query_display(title) if row.get("trends_query") else title
             if label and trend_key(label) in labels_seen:
                 label = ""
             labels_seen.add(trend_key(label or title))
-            shown_title = label or title
+            shown_title = label or query_title
             if section == "apps":
                 shown_title = label or why or row.get("genre") or row.get("developer") or "用途不明"
             elif section in {"music", "cn_music"}:
@@ -569,7 +598,8 @@ def _render_sections(items, annotations, previous_keys, sections, headings):
             regions = row.get("also_searched_in") or row.get("countries") or ()
             details.append((
                 f"{'📰' if row.get('outlets') else headings[section].split()[0]} {number}. "
-                f"{title if section in {'music', 'apps', 'cn_music', 'cn_apps', *HOT_INDEX_SECTIONS} else label or title}"
+                f"{title if section in {'music', 'apps', 'cn_music', 'cn_apps', *HOT_INDEX_SECTIONS} else label or query_title}"
+                + (f"（搜索词：{title}）" if row.get("trends_query") and label and label != title else "")
                 + (f" · {explanation}" if explanation else "")
                 + (f"（{'、'.join(regions)}{'也在搜' if section == 'malaysia' else ''}）" if regions else ""),
                 row["link"],

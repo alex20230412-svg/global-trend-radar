@@ -17,6 +17,7 @@ from .sources import EXTRA_SOURCE_LABELS
 SCORING_PATH = Path(__file__).resolve().parents[1] / "config" / "scoring.yaml"
 VOLUME = re.compile(r"(?:(?:[0-9]{1,3}(?:,[0-9]{3})+)|[0-9]+)(?:\.[0-9]+)?[ ]*[kKmMbB]?\+?")
 RANK_MISSING = 1000000
+NEWS_PER_OUTLET = 40
 PUBLISHERS = {
     "malaysiakini": "malaysiakini",
     "malaysiakini_zh": "malaysiakini",
@@ -409,6 +410,24 @@ def rank_observations(rows, coverage, now, config, historical_coverage):
         pool.append({"title": item.row["title"], "url": item.url, "source_id": item.source,
                      "publisher": PUBLISHERS.get(item.source, item.source),
                      "language": item.row.get("language"), "published_at": item.article_at.isoformat()})
+    # Cap by independent publisher before the global limit. Keep scarce outlets from
+    # being displaced by high-volume feeds; round-robin only when the total cap binds.
+    buckets = defaultdict(list)
+    for row in pool:
+        bucket = buckets[row["publisher"]]
+        if len(bucket) < NEWS_PER_OUTLET:
+            bucket.append(row)
+    limit = config.get("news_pool_limit", 200)
+    selected_urls = set()
+    for offset in range(NEWS_PER_OUTLET):
+        for bucket in buckets.values():
+            if len(selected_urls) >= limit:
+                break
+            if offset < len(bucket):
+                selected_urls.add(bucket[offset]["url"])
+        if len(selected_urls) >= limit:
+            break
+    pool = [row for row in pool if row["url"] in selected_urls]
     social = defaultdict(list)
     charts = defaultdict(list)
     china = []
@@ -459,7 +478,7 @@ def rank_observations(rows, coverage, now, config, historical_coverage):
         "new": new_rank[:config["new_limit"]],
         "rising": rising_rank[:config["rising_limit"]],
         "local_news": [_topic_entry(item, _first_seen([item]), config) for item in local_news[:config["local_news_limit"]]],
-        "news_pool": pool[:config.get("news_pool_limit", 200)],
+        "news_pool": pool,
         "platforms": {source: items[:config["platform_limit"]] for source, items in sorted(social.items())},
         "charts": {source: items[:config.get("chart_limit", 10)] for source, items in sorted(charts.items())},
         "china": china[:30],

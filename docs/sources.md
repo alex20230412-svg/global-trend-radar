@@ -82,3 +82,10 @@ GDELT 在全部 5 次运行中都连不上（诊断为 `ConnectTimeout`，8 秒�
 | `baidu_teleplay`、`baidu_movie`、`baidu_novel` | 与 `baidu_hot` 同一个公开接口 `top.baidu.com/api/board?platform=wise&tab=…`，robots.txt 返回 404。Claude 2026-11-27 核查：teleplay 10 条、movie 10 条、novel 30 条，均为 `success: true`，字段有 `title`、`desc`、`hotScore.value`、`index`。`tab=game` 返回「no found page」。 | 存标题、描述、热搜指数和排名，链接由代码按标题生成。显示在另发的「🇨🇳 中国在流行」。 |
 | `apple_music_cn`、`app_store_cn` | Apple 官方 Marketing Tools 中国区榜单，与马来西亚榜同一个接口。Claude 2026-11-26 核查读得到；App 榜当时显示的更新时间是 2026-11-10，是否每天更新待 live-check 观察。 | 与马来西亚 Apple 榜相同的字段。 |
 
+
+
+## 2026-12-12 · 扩展本地媒体候选（未启用）
+
+- The Star：[官方 RSS](https://www.thestar.com.my/Rss)，有 Nation 栏，免费私人非商业使用条款；robots 在本次工具无法读取，目标 RSS 内容、服务器使用及历史保留/私聊处理尚未核实。
+- Astro AWANI：[官方 RSS](https://www.astroawani.com/rss)，有马来文和英文 Malaysia 栏，免费私人非商业标题；robots 读取失败；目标端点和实际数据仍待核验。两语言仅算一家。
+- 星洲、中国报、东方日报、南洋商报、NST：候选，尚未找到充分的官方目标 feed / 访问证据；不自动启用，不用新闻搜索结果冒充实际采集。

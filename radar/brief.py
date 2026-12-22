@@ -23,7 +23,7 @@ from .sources import _wiki_exclusions, clean_url
 
 
 MYT = timezone(timedelta(hours=8), "MYT")
-PROMPT_VERSION = "brief-v5.5"
+PROMPT_VERSION = "brief-v5.6"
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
 # Flash follows the format and the no-invention rule better than Flash-Lite (first live run).
 GEMINI_MODELS = ("gemini-flash-latest", "gemini-flash-lite-latest")
@@ -53,7 +53,8 @@ items 的每行包含原样 id、label、why。label 是 8 个中文字以内的
 优先保留马来西亚热搜，依照输入顺序。中国热议从候选选至多 8 条，维基从前 30 条选至多 5 条，排除色情或成人内容。
 malaysia、other、china 的 label 必须是中文，概括发生了什么事；即使搜索词是英文、马来文或人名也要这样写，例如搜索词是人名时，写成「前部长撤回诉讼」「乐队吉他手逝世」这类事件描述，而不是照抄名字。可以用通行的中文译名，不要自创音译。
 wiki 的 label 可以保留条目原名。歌曲名由程序显示原文。App（apps 和 cn_apps）的 label 写 2 到 5 个字的用途（例如 网购、电子钱包、直播带货），why 用一句话说明用途。不要重复同一人物、事件或作品。
-没有可匹配的关联标题时，不要推测搜索词的背景或把它当成商业线索。只能依据输入的标题和上下文，不得加入条目里没有的事实。禁止编造数字、年龄、日期、人名。不知道原因就写「原因不明」。
+标了 term_only 的行没有对得上的新闻：label 只写搜索词本身的中文意思（例如 fraud 写「诈骗」，cyber attack banks 写「银行遭网络攻击」，openai 写「OpenAI」，越南文或泰文的球赛写成「阿森纳对曼联」），why 写空字符串；不要猜它为什么热，也不要拿来当生意线索。
+apps 和 cn_apps 的每一行都要给 label。只能依据输入的标题和上下文，不得加入条目里没有的事实。禁止编造数字、年龄、日期、人名。不知道原因就写「原因不明」。
 不用写栏目、地区名单、搜索量、排名、链接或 Markdown，程序会补上。
 ideas 最多 3 条，每条写成一个可以尝试的生意或服务：卖什么、做什么、给谁，并说明依据。不能只复述新闻或天气。
 每条包含 text 和支持该推测的已有 ids。用保守语气，推测须有材料支持。"""
@@ -237,8 +238,10 @@ def _related_headline_matches(term, headline):
     candidate = trend_key(headline)
     if re.fullmatch(r"[\u4e00-\u9fff]{3,}", query):
         return query in candidate
-    words = {word for word in _TREND_WORDS.findall(query) if len(word) >= 2}
-    return len(words) >= 2 and words <= set(_TREND_WORDS.findall(candidate))
+    words = {word for word in _TREND_WORDS.findall(query) if len(word) >= 3}
+    found = words & set(_TREND_WORDS.findall(candidate))
+    # One search word must appear whole in the headline; longer queries need two of their words.
+    return bool(found) if len(words) == 1 else len(found) >= 2
 
 
 def _trend_query_display(title):
@@ -356,8 +359,9 @@ def _prompt_payload(items, now):
     for section, rows in items.items():
         if section in NO_AI_SECTIONS:
             continue
-        payload[section] = [{key: value for key, value in row.items()
-                             if key not in HIDDEN_KEYS and value not in (None, "", [])}
+        payload[section] = [{**{key: value for key, value in row.items()
+                                if key not in HIDDEN_KEYS and value not in (None, "", [])},
+                             **({"term_only": True} if row.get("query_only") else {})}
                             for row in rows]
     return json.dumps(payload, ensure_ascii=False)
 
@@ -481,8 +485,11 @@ def _model_json(text, items):
         label_ok = bool(label) and table_width(label) <= LABEL_MAX_WIDTH and not numbers(label) - reference
         why_ok = bool(why) and not numbers(why) - reference
         annotations[key] = (label if label_ok else "", _clean(why, 42) if why_ok else "")
-    if not any(annotations.get(row["id"], ("", ""))[0] for row in items["malaysia"]):
-        raise ValueError("no_malaysia_items")
+    # 12/19 and 12/20 went fully untranslated because no Malaysia row had a label; only an answer
+    # with no usable label at all is refused now.
+    topical = {row["id"] for section, rows in items.items() if section not in {"weather", "news"} for row in rows}
+    if not any(label for key, (label, _why) in annotations.items() if key in topical):
+        raise ValueError("no_labels")
     return annotations, raw["ideas"]
 
 
@@ -568,14 +575,15 @@ def _render_sections(items, annotations, previous_keys, sections, headings):
             title = row.get("term") or row["title"]
             label, why = (annotations or {}).get(row["id"], ("", ""))
             if row.get("query_only"):
-                label = why = ""
+                why = ""  # only the term's Chinese meaning; no guessed reason (D-021)
             query_title = _trend_query_display(title) if row.get("trends_query") else title
             if label and trend_key(label) in labels_seen:
                 label = ""
             labels_seen.add(trend_key(label or title))
             shown_title = label or query_title
             if section == "apps":
-                shown_title = label or why or row.get("genre") or row.get("developer") or "用途不明"
+                # The developer's company name is not a use; show a dash rather than confuse.
+                shown_title = label or why or row.get("genre") or "—"
             elif section in {"music", "cn_music"}:
                 # Song names stay original in the table; the AI's note goes in the details.
                 shown_title = f"{title} — {row['artist']}" if row.get("artist") else title
